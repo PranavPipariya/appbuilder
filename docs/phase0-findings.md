@@ -92,3 +92,9 @@ Limits stay at web 1.5 GB, runner 1 GB, db 256 MB.
 ## Phase 0 cost
 
 Model spend: **$0.024** (spikes 1, 8, 14). Everything else ran on the scripted model or locally.
+
+## Findings from building the Phase 3 sandbox
+
+- **F16. New files created from the host in a new folder are invisible to the dev server.** When a folder and a file are created within milliseconds from macOS, the container's file watcher misses the file and the route stays 404 indefinitely (measured: still 404 after 23s; rewriting the file or touching the layout didn't help; only a dev-server restart did, 15s). Edits to existing files are picked up in ~1.4s, and files created inside the container are seen in ~0.3s. Fix: the sandbox writes **new** files from inside the container; edits to existing files go through the host.
+- **F17. Commands could leave background processes behind** (`node server.js &`). The sandbox now kills each command's whole process group when it finishes, not only on timeout. The supervisor is the only owner of long-lived processes.
+- **F18. A page that throws returns 500 in Next 16 dev** once the route is visible, so the boot gate's status check catches it. Console errors and failed requests are the Phase 4 runner's job.

@@ -43,7 +43,13 @@ export function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
         )}
         <label className="flex flex-col gap-1">
           Email
-          <input name="email" type="email" required data-testid="email-input" className="rounded border px-3 py-2" />
+          <input
+            name="email"
+            type="email"
+            required
+            data-testid="email-input"
+            className="rounded border px-3 py-2"
+          />
         </label>
         <label className="flex flex-col gap-1">
           Password

@@ -19,7 +19,8 @@ export async function POST(req: Request) {
   try {
     return NextResponse.json(await createNote(session.user.id, await req.json()), { status: 201 });
   } catch (e) {
-    if (e instanceof ZodError) return NextResponse.json({ error: "invalid", issues: e.issues }, { status: 400 });
+    if (e instanceof ZodError)
+      return NextResponse.json({ error: "invalid", issues: e.issues }, { status: 400 });
     throw e;
   }
 }

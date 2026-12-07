@@ -36,7 +36,11 @@ async function Notes() {
           className="flex-1 rounded border px-3 py-2"
           placeholder="Write a note"
         />
-        <button type="submit" data-testid="note-submit" className="rounded bg-foreground px-4 py-2 text-background">
+        <button
+          type="submit"
+          data-testid="note-submit"
+          className="rounded bg-foreground px-4 py-2 text-background"
+        >
           Add note
         </button>
       </form>

@@ -10,7 +10,8 @@
     "typecheck": "next typegen && tsc --noEmit",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "auth:schema": "auth generate --config src/lib/auth.ts --output src/db/auth-schema.ts --yes"
+    "auth:schema": "auth generate --config src/lib/auth.ts --output src/db/auth-schema.ts --yes",
+    "format": "prettier --write src"
   },
   "dependencies": {
     "next": "16.5.0",
@@ -33,7 +34,8 @@
     "typescript": "^5",
     "auth": "1.7.29",
     "drizzle-kit": "0.31.11",
-    "@types/pg": "8.23.1"
+    "@types/pg": "8.23.1",
+    "prettier": "3.10.2"
   },
   "packageManager": "pnpm@12.26.0",
   "engines": {

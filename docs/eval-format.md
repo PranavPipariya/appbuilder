@@ -50,7 +50,7 @@ One JSON file per case, named `<id>.json`.
   - `facts`: topic → answer. The simulated user answers a plan-card question **only** from these, **only** when asked, and **never volunteers** anything.
   - `you_decide`: topics where the simulated user answers "you decide" if asked.
   - A question about a topic in neither list gets "you decide".
-- **`decisions_that_matter`**: the hand labels. A decision matters when two plausible answers would produce **observably different apps** (different acceptance criteria or different user flows). This is the behaviour test from brief §5.4. Each has a `kind` (`irreversible`/`reversible`, brief §5.4).
+- **`decisions_that_matter`**: the hand labels. (Optimisation-set labels reviewed and approved by the user on 7 Dec 2026.) A decision matters when two plausible answers would produce **observably different apps** (different acceptance criteria or different user flows). This is the behaviour test from brief §5.4. Each has a `kind` (`irreversible`/`reversible`, brief §5.4).
 
 ## Metrics computed from it (brief §9)
 
