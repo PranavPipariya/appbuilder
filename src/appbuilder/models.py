@@ -70,6 +70,8 @@ def role_stack(
     idempotent_tools: Iterable[str] = (),
     budget: BudgetGuard | None = None,
     model_override: BaseChatModel | None = None,
+    model_call_limit: int | None = None,
+    tool_call_limit: int | None = None,
 ) -> tuple[BaseChatModel, list[AgentMiddleware]]:
     """The model and middleware for one role."""
     ms = settings.for_role(role)
@@ -80,8 +82,8 @@ def role_stack(
     if budget is not None:
         mw.append(budget)
     mw += [
-        ModelCallLimitMiddleware(run_limit=settings.model_call_limit_per_run, exit_behavior="end"),
-        ToolCallLimitMiddleware(run_limit=settings.tool_call_limit_per_run, exit_behavior="end"),
+        ModelCallLimitMiddleware(run_limit=model_call_limit or settings.model_call_limit_per_run, exit_behavior="end"),
+        ToolCallLimitMiddleware(run_limit=tool_call_limit or settings.tool_call_limit_per_run, exit_behavior="end"),
     ]
     if model_override is None:
         mw.append(ModelRetryMiddleware(max_retries=3, initial_delay=1.0, max_delay=30.0))

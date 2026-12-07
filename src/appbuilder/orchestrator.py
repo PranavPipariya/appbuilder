@@ -10,7 +10,7 @@ plug in here as additional subagents and gates.
 from __future__ import annotations
 
 from collections import deque
-from typing import Any
+from typing import Any, Callable
 
 from deepagents import FilesystemPermission, create_deep_agent
 from deepagents.backends import CompositeBackend, FilesystemBackend, StateBackend
@@ -20,12 +20,14 @@ from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from .builder import build_builder_subagent
+from .checks import VerificationRunner
 from .config import Profile, Settings
 from .ledger import Ledger, LedgerInjection, ledger_tools
 from .models import role_stack
 from .stack import Stack
 from .supervise import Supervisor, service_tools
 from .trace import BudgetGuard, Tracer
+from .verifier import DoneGate, Verdict, build_verifier_subagents
 from .workspace import Project
 
 ORCHESTRATOR_PROMPT = """You are the orchestrator of an app builder that runs in the user's terminal.
@@ -38,19 +40,29 @@ Your capabilities:
 - Inspect the running stack (`services_status`, `services_logs`, `services_restart`) and run
   the boot gate to get a preview URL (`preview_url`).
 - Inspect the intent ledger (`ledger_view`; it is also injected dynamically on every call).
-- Delegate ALL code changes, schema migrations, package installs, builds, and bug fixes to the
-  `builder` subagent via `task(subagent_type="builder", description=...)`. You cannot write
-  files yourself.
+- Delegate to three isolated subagents via `task(subagent_type=..., description=...)`:
+  1. `verifier_author` — authors Playwright acceptance checks under `/acceptance/*.spec.ts` from
+     the `APPROVED` ledger entries and `/acceptance/contract.json`, links each check ID to its
+     ledger entry, and freezes check hashes. Call this FIRST (before `builder`) whenever
+     `APPROVED` ledger entries have verification gaps (`VERIFICATION GAPS` in `<intent_ledger>`).
+  2. `builder` — implements and fixes the full-stack Next.js app under `/app/`, runs schema
+     migrations, installs packages, and ensures typecheck/lint/boot pass. You cannot write code.
+  3. `verifier` — runs the full deterministic verification suite (hashes, static typecheck/lint/
+     next build/migrations, boot/runtime/console/network/URL-secret check, full Playwright
+     regression suite, stub & Potemkin scan) and returns a structured `Verdict`.
 
-Rules:
-- Only ask the `builder` to build `APPROVED` entries in `<intent_ledger>`. Never build `PROPOSED`
-  or `REJECTED` entries; `DEFERRED` entries get honest, visibly labelled stubs. If the user asks
-  to build something and there are no approved entries in the ledger yet, let them know cleanly.
-- When delegating to `builder`, delegate right away without pre-reading all of `/app/`
-  yourself — `builder` reads the files it needs. Pass a clear task referencing the relevant
-  approved ledger entry IDs and any user instructions or steering.
-- Never claim something works or share a preview URL unless `preview_url()` (the boot gate)
-  shows it passed.
+Build & Verification Loop (enforced by DoneGate):
+- Only build `APPROVED` entries in `<intent_ledger>`. Never build `PROPOSED` or `REJECTED` entries;
+  `DEFERRED` entries get honest, visibly labelled stubs. If there are no approved entries yet,
+  tell the user cleanly.
+- Standard build turn sequence (do NOT pre-read `/app/` files yourself — subagents read what they need; delegate immediately):
+  1. If any `APPROVED` entries lack checks (see `VERIFICATION GAPS`), call `verifier_author` FIRST.
+  2. Delegate implementation to `builder` immediately.
+  3. Call `verifier` to run the full verification suite and get a `Verdict`.
+  4. If `Verdict.overall == "fail"` (or `DoneGate` blocks completion with unmet conditions), send
+     the exact failing check symptoms / static / boot / stub findings to `builder` to fix, then
+     call `verifier` again. Repeat until `Verdict.overall == "pass"` at the current workspace state.
+- Never claim something works or share a preview URL unless `preview_url()` / `verifier` passed.
 - Keep answers short. Use plain language for product users, technical detail for developers.
 - If the user sends a message marked as steering while you work, follow it from that point on.
 {profile}"""
@@ -125,6 +137,12 @@ async def build_orchestrator(
     *,
     orchestrator_model: BaseChatModel | None = None,
     builder_model: BaseChatModel | None = None,
+    verifier_model: BaseChatModel | None = None,
+    verification_runner: VerificationRunner | None = None,
+    on_verdict: Callable[[Verdict], None] | None = None,
+    on_done_gate: Callable[[DoneGate], None] | None = None,
+    done_gate_enabled: bool = True,
+    max_gate_rejections: int = 5,
     post_edit_enabled: bool = True,
     approve=None,
 ):
@@ -150,6 +168,21 @@ async def build_orchestrator(
         post_edit_enabled=post_edit_enabled,
         approve=approve,
     )
+    verifier_bundle = build_verifier_subagents(
+        project,
+        stack,
+        ledger,
+        settings,
+        tracer,
+        steering,
+        budget,
+        verifier_model=verifier_model,
+        runner=verification_runner,
+        on_verdict=on_verdict,
+        max_gate_rejections=max_gate_rejections,
+    )
+    if on_done_gate is not None:
+        on_done_gate(verifier_bundle.done_gate)
     backend = CompositeBackend(
         default=StateBackend(),
         routes={
@@ -176,14 +209,18 @@ async def build_orchestrator(
         *service_tools(supervisor),
         *ledger_tools(ledger, "orchestrator", allow=("view",)),
     ]
+    orch_mw: list[AgentMiddleware] = [steering, ledger_inj]
+    if done_gate_enabled:
+        orch_mw.append(verifier_bundle.done_gate)
+    orch_mw.extend(mw)
     return create_deep_agent(
         model=model,
         tools=tools,
         system_prompt=ORCHESTRATOR_PROMPT.format(profile=profile_line),
-        middleware=[steering, ledger_inj, *mw],
+        middleware=orch_mw,
         backend=backend,
         permissions=ORCHESTRATOR_PERMISSIONS,
-        subagents=[builder_bundle.spec],
+        subagents=[builder_bundle.spec, verifier_bundle.author_spec, verifier_bundle.verify_spec],
         checkpointer=checkpointer,
         name="orchestrator",
     )

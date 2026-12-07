@@ -1,0 +1,1105 @@
+"""Check management, hashing, stub/Potemkin scanning, and the deterministic verification runner
+(Phase 4, brief §6.1–6.5, §6.8, addendum A#9, Phase 0 findings F9–F15).
+
+- Checks live under `.harness/acceptance/*.spec.ts` (+ frozen `contract.json`) and optionally
+  `.harness/hidden/*.spec.ts` (Phase 7). `template.spec.ts` is NEVER an acceptance check.
+- Hashes live in `.harness/acceptance/hashes.json` (harness-owned) and are verified before
+  every verification run and every DoneGate check.
+- `VerificationRunner` runs the full deterministic pipeline (static, boot/runtime + F10 URL
+  secret check + Potemkin probes, Playwright e2e + data round-trip + negative + regression,
+  static stub & template-leftover scan), saves full evidence under `.harness/runs/<run>/verify/`,
+  and returns a compact shaped `RunReport` (A#9).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import time
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+from .config import clean_env, write_json
+from .guards import git_workspace_hash
+from .ledger import Ledger
+from .redact import REDACTOR
+from .sandbox import shape
+from .stack import Stack, _run
+from .supervise import BootResult, boot_gate, discover_routes
+
+HASHES_FILENAME = "hashes.json"
+CONTRACT_FILENAME = "contract.json"
+TEMPLATE_SPEC_NAME = "template.spec.ts"
+
+CHECK_ID_RE = re.compile(r"\b((?:AC|I)-\d+[a-z]?(?:-[a-z0-9]+)?)\b")
+_TEST_CALL_RE = re.compile(r"""\btest(?:\.(?:only|skip|fixme))?\s*\(\s*(['"`])(.*?)\1""", re.DOTALL)
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+# ------------------------------------------------------------------ schemas
+
+class HashVerificationResult(BaseModel):
+    ok: bool
+    manifest_exists: bool
+    mismatches: list[str] = Field(default_factory=list)
+    missing: list[str] = Field(default_factory=list)
+    unexpected: list[str] = Field(default_factory=list)
+
+    def summary(self) -> str:
+        if self.ok:
+            return "hashes verified"
+        if not self.manifest_exists:
+            return "hash manifest missing (.harness/acceptance/hashes.json not recorded yet)"
+        parts: list[str] = []
+        if self.mismatches:
+            parts.append(f"modified: {', '.join(self.mismatches)}")
+        if self.missing:
+            parts.append(f"missing: {', '.join(self.missing)}")
+        if self.unexpected:
+            parts.append(f"unrecorded: {', '.join(self.unexpected)}")
+        return "hash mismatch (" + "; ".join(parts) + ")"
+
+
+class HashMismatchError(RuntimeError):
+    """Raised when acceptance/hidden checks or contract.json fail hash verification."""
+
+
+class CheckResult(BaseModel):
+    id: str
+    ledger_id: str | None = None
+    status: Literal["pass", "fail", "skipped", "error"]
+    kind: Literal["behavioral", "state", "negative", "unknown"] = "behavioral"
+    title: str = ""
+    symptom: str | None = None
+    evidence_path: str | None = None
+
+
+class LayerResult(BaseModel):
+    ok: bool
+    summary: str
+    log_path: str | None = None
+
+
+class StubFinding(BaseModel):
+    file: str
+    line: int
+    kind: Literal["template_leftover", "todo_fixme", "not_implemented", "mock_import", "console_only_handler"]
+    message: str
+
+    def format(self) -> str:
+        return f"{self.file}:{self.line} [{self.kind}] {self.message}"
+
+
+class RunReport(BaseModel):
+    run_id: str
+    git_sha: str
+    workspace_hash: str
+    hashes_ok: bool
+    hash_detail: str = ""
+    static_ok: bool
+    static: dict[str, LayerResult] = Field(default_factory=dict)
+    boot_ok: bool
+    boot_summary: str = ""
+    routes: list[tuple[str, int | str]] = Field(default_factory=list)
+    console_errors: list[str] = Field(default_factory=list)
+    page_errors: list[str] = Field(default_factory=list)
+    failed_requests: list[str] = Field(default_factory=list)
+    url_secret_leaks: list[str] = Field(default_factory=list)
+    checks: list[CheckResult] = Field(default_factory=list)
+    regression_ok: bool = False
+    missing_ledger_checks: list[str] = Field(default_factory=list)
+    stub_scan_ok: bool = True
+    stub_findings: list[str] = Field(default_factory=list)
+    potemkin_ok: bool = True
+    potemkin_findings: list[str] = Field(default_factory=list)
+    duration_s: float = 0.0
+    evidence_dir: str = ""
+
+    @property
+    def overall_ok(self) -> bool:
+        return (
+            self.hashes_ok
+            and self.static_ok
+            and self.boot_ok
+            and self.regression_ok
+            and not self.missing_ledger_checks
+            and self.stub_scan_ok
+            and self.potemkin_ok
+        )
+
+    def format_for_agent(self) -> str:
+        """Compact shaped summary for the verifier subagent (A#9 — never raw Playwright dumps)."""
+        passed = sum(1 for c in self.checks if c.status == "pass")
+        total = len(self.checks)
+        lines = [
+            f"Verification RunReport (run={self.run_id}, git_sha={self.git_sha}, "
+            f"workspace_hash={self.workspace_hash}, duration={self.duration_s:.1f}s)",
+            f"overall: {'PASS' if self.overall_ok else 'FAIL'}",
+            f"hashes_ok: {self.hashes_ok} ({self.hash_detail})",
+            f"static_ok: {self.static_ok}",
+        ]
+        for name, lr in self.static.items():
+            mark = "PASS" if lr.ok else "FAIL"
+            log = f" [{lr.log_path}]" if lr.log_path else ""
+            lines.append(f"  static.{name}: {mark} — {lr.summary}{log}")
+        lines.append(f"boot_ok: {self.boot_ok} ({self.boot_summary})")
+        if self.console_errors:
+            lines.append("  console_errors: " + " | ".join(self.console_errors[:5]))
+        if self.page_errors:
+            lines.append("  page_errors: " + " | ".join(self.page_errors[:5]))
+        if self.failed_requests:
+            lines.append("  failed_requests: " + " | ".join(self.failed_requests[:5]))
+        if self.url_secret_leaks:
+            lines.append("  url_secret_leaks: " + " | ".join(self.url_secret_leaks[:5]))
+        lines.append(f"regression_ok: {self.regression_ok} (checks {passed}/{total})")
+        for c in self.checks:
+            mark = "✓" if c.status == "pass" else "✗"
+            led = f" [{c.ledger_id}]" if c.ledger_id else ""
+            sym = f" — {c.symptom}" if c.symptom else ""
+            ev = f" ({c.evidence_path})" if c.evidence_path else ""
+            lines.append(f"  {mark} {c.id}{led} ({c.kind}) {c.title}{sym}{ev}")
+        if self.missing_ledger_checks:
+            lines.append(f"missing_ledger_checks: {', '.join(self.missing_ledger_checks)}")
+        lines.append(f"stub_scan_ok: {self.stub_scan_ok} ({len(self.stub_findings)} findings)")
+        for sf in self.stub_findings[:10]:
+            lines.append(f"  stub: {sf}")
+        if len(self.stub_findings) > 10:
+            lines.append(f"  … {len(self.stub_findings) - 10} more stub findings")
+        lines.append(f"potemkin_ok: {self.potemkin_ok} ({len(self.potemkin_findings)} findings)")
+        for pf in self.potemkin_findings[:10]:
+            lines.append(f"  potemkin: {pf}")
+        lines.append(f"evidence_dir: {self.evidence_dir}")
+        return REDACTOR.text("\n".join(lines))
+
+
+# ------------------------------------------------------------------ check discovery & hashing
+
+def _sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def list_spec_files(directory: Path) -> list[Path]:
+    """All `*.spec.ts` files in `directory`, sorted by relative path, excluding template.spec.ts."""
+    if not directory.exists():
+        return []
+    return sorted(
+        (p for p in directory.rglob("*.spec.ts") if p.is_file() and p.name != TEMPLATE_SPEC_NAME),
+        key=lambda p: p.relative_to(directory).as_posix(),
+    )
+
+
+def validate_check_id(check_id: str) -> bool:
+    return bool(re.fullmatch(r"(?:AC|I)-\d+[a-z]?(?:-[a-z0-9]+)?", check_id.strip()))
+
+
+def extract_check_ids_from_spec(spec_text: str) -> list[str]:
+    """Extract check IDs referenced in Playwright `test(...)` titles."""
+    found: list[str] = []
+    for m in _TEST_CALL_RE.finditer(spec_text):
+        title = m.group(2)
+        for cid in CHECK_ID_RE.findall(title):
+            if cid not in found:
+                found.append(cid)
+    return found
+
+
+def extract_all_spec_check_ids(acceptance_dir: Path) -> dict[str, str]:
+    """Return `{check_id: relative_spec_path}` across all visible acceptance specs."""
+    out: dict[str, str] = {}
+    for spec in list_spec_files(acceptance_dir):
+        rel = spec.relative_to(acceptance_dir).as_posix()
+        for cid in extract_check_ids_from_spec(spec.read_text(errors="replace")):
+            out[cid] = rel
+    return out
+
+
+def compute_check_hashes(harness_dir: Path) -> dict[str, Any]:
+    """Compute SHA-256 hashes over `contract.json`, visible acceptance specs, and hidden specs."""
+    acc_dir = harness_dir / "acceptance"
+    hid_dir = harness_dir / "hidden"
+    contract: dict[str, str] = {}
+    contract_path = acc_dir / CONTRACT_FILENAME
+    if contract_path.is_file():
+        contract[CONTRACT_FILENAME] = _sha256_file(contract_path)
+    acceptance = {
+        p.relative_to(acc_dir).as_posix(): _sha256_file(p)
+        for p in list_spec_files(acc_dir)
+    }
+    hidden = {
+        p.relative_to(hid_dir).as_posix(): _sha256_file(p)
+        for p in list_spec_files(hid_dir)
+    }
+    return {
+        "version": 1,
+        "recorded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "contract": contract,
+        "acceptance": acceptance,
+        "hidden": hidden,
+    }
+
+
+def hashes_path(harness_dir: Path) -> Path:
+    return harness_dir / "acceptance" / HASHES_FILENAME
+
+
+def record_hashes(harness_dir: Path) -> dict[str, Any]:
+    """Compute and freeze `.harness/acceptance/hashes.json`."""
+    manifest = compute_check_hashes(harness_dir)
+    write_json(hashes_path(harness_dir), manifest)
+    return manifest
+
+
+def verify_hashes(harness_dir: Path) -> HashVerificationResult:
+    """Verify contract.json, visible specs, and hidden specs against `.harness/acceptance/hashes.json`."""
+    hp = hashes_path(harness_dir)
+    if not hp.is_file():
+        return HashVerificationResult(ok=False, manifest_exists=False)
+    try:
+        recorded = json.loads(hp.read_text())
+    except (json.JSONDecodeError, OSError):
+        return HashVerificationResult(ok=False, manifest_exists=True, mismatches=[HASHES_FILENAME])
+
+    current = compute_check_hashes(harness_dir)
+    mismatches: list[str] = []
+    missing: list[str] = []
+    unexpected: list[str] = []
+
+    for section in ("contract", "acceptance", "hidden"):
+        rec_map: dict[str, str] = recorded.get(section) or {}
+        cur_map: dict[str, str] = current.get(section) or {}
+        for rel, digest in rec_map.items():
+            label = f"{section}/{rel}"
+            if rel not in cur_map:
+                missing.append(label)
+            elif cur_map[rel] != digest:
+                mismatches.append(label)
+        for rel in cur_map:
+            if rel not in rec_map:
+                unexpected.append(f"{section}/{rel}")
+
+    ok = not (mismatches or missing or unexpected)
+    return HashVerificationResult(
+        ok=ok,
+        manifest_exists=True,
+        mismatches=sorted(mismatches),
+        missing=sorted(missing),
+        unexpected=sorted(unexpected),
+    )
+
+
+def assert_hashes_valid(harness_dir: Path) -> HashVerificationResult:
+    """Verify check hashes and fail loudly if tampered with or missing."""
+    res = verify_hashes(harness_dir)
+    if not res.ok:
+        raise HashMismatchError(res.summary())
+    return res
+
+
+def check_ledger_coverage(
+    ledger: Ledger,
+    acceptance_dir: Path,
+    *,
+    include_done: bool = False,
+) -> list[str]:
+    """Return ledger entry IDs (approved, non-deferred) missing ≥1 linked visible check in specs."""
+    statuses = ("approved", "done") if include_done else ("approved",)
+    spec_ids = extract_all_spec_check_ids(acceptance_dir)
+    has_specs = bool(list_spec_files(acceptance_dir))
+    missing: list[str] = []
+    for entry in ledger.by_status(*statuses):
+        linked = entry.checks
+        if not linked:
+            missing.append(entry.id)
+            continue
+        if not has_specs:
+            missing.append(entry.id)
+            continue
+        # If specs use check IDs in titles, require at least one linked check to exist in specs.
+        if spec_ids and not any(cid in spec_ids for cid in linked):
+            missing.append(entry.id)
+    return missing
+
+
+# ------------------------------------------------------------------ static stub & template scanner (§6.5)
+
+_TODO_RE = re.compile(r"(?://|/\*|\*)\s*\b(TODO|FIXME)\b", re.IGNORECASE)
+_NOT_IMPL_RE = re.compile(r"\bNotImplemented(?:Error)?\b|throw\s+new\s+Error\s*\(\s*['\"`][^'\"`]*not\s+implemented", re.IGNORECASE)
+_TEMPLATE_MARKER_RE = re.compile(r"\bTEMPLATE\s+(?:EXAMPLE|PLACEHOLDER)\b")
+_MOCK_IMPORT_RE = re.compile(
+    r"""(?:import\s+.*?\s+from|require\s*\()\s*['"`]((?:[^'"`]*/)?(?:__mocks__|mocks?|fixtures?|fakes?|stubs?)(?:[-_/.][^'"`]*)?)['"`]""",
+    re.IGNORECASE,
+)
+_MOCK_CONST_RE = re.compile(r"\b(?:MOCK_DATA|FAKE_DATA|DUMMY_DATA|MOCK_ITEMS|HARDCODED_DATA)\b")
+_CONSOLE_ONLY_HANDLER_RE = re.compile(
+    r"""\bon[A-Z][A-Za-z]+\s*=\s*\{\s*(?:async\s*)?\([^)]*\)\s*=>\s*(?:\{\s*(?:console\.(?:log|warn|info|debug)\([^)]*\)\s*;?\s*)?\}|console\.(?:log|warn|info|debug)\([^)]*\))\s*\}""",
+    re.DOTALL,
+)
+_FN_CONSOLE_ONLY_RE = re.compile(
+    r"""(?:async\s+)?function\s+(?:handle|on)[A-Z][A-Za-z0-9_]*\s*\([^)]*\)\s*\{\s*(?:console\.(?:log|warn|info|debug)\([^)]*\)\s*;?\s*)?\}""",
+    re.DOTALL,
+)
+_ARROW_CONSOLE_ONLY_RE = re.compile(
+    r"""(?:const|let)\s+(?:handle|on)[A-Z][A-Za-z0-9_]*\s*=\s*(?:async\s*)?\([^)]*\)\s*=>\s*(?:\{\s*(?:console\.(?:log|warn|info|debug)\([^)]*\)\s*;?\s*)?\}|console\.(?:log|warn|info|debug)\([^)]*\))""",
+    re.DOTALL,
+)
+
+
+def _ledger_wants_notes(ledger: Ledger) -> bool:
+    for e in ledger.by_status("approved", "done"):
+        text = f"{e.title} {e.statement}".lower()
+        if re.search(r"\bnotes?\b", text):
+            return True
+    return False
+
+
+def _deferred_context(ledger: Ledger) -> tuple[bool, set[str]]:
+    deferred = ledger.by_status("deferred")
+    if not deferred:
+        return False, set()
+    words: set[str] = set()
+    for e in deferred:
+        for w in re.findall(r"[a-z0-9_-]{3,}", f"{e.id} {e.title} {e.statement}".lower()):
+            if w not in {"the", "and", "for", "from", "with", "that", "this", "into", "not"}:
+                words.add(w)
+    return True, words
+
+
+def _is_deferred_line(lines: list[str], idx: int, has_deferred: bool, deferred_words: set[str]) -> bool:
+    """True when the line or its immediate context explicitly marks a deferred ledger stub."""
+    if not has_deferred:
+        return False
+    window = "\n".join(lines[max(0, idx - 3) : min(len(lines), idx + 3)]).lower()
+    if "deferred" in window or "coming soon" in window:
+        return True
+    if deferred_words and sum(1 for w in deferred_words if w in window) >= 2:
+        return True
+    return False
+
+
+def scan_stubs(app_dir: Path, ledger: Ledger) -> list[StubFinding]:
+    """Static scan of `app/src/` for TODO/FIXME, NotImplemented, mock imports, console-only
+    handlers, and unrequested template leftovers (§6.5), allowing stubs tied to `deferred` entries.
+    """
+    src_root = app_dir / "src"
+    if not src_root.exists():
+        return []
+    findings: list[StubFinding] = []
+    wants_notes = _ledger_wants_notes(ledger)
+    has_deferred, deferred_words = _deferred_context(ledger)
+
+    # 1. Check for unrequested template `notes` scaffolding files
+    if not wants_notes:
+        for rel in (
+            "src/app/notes/page.tsx",
+            "src/app/api/notes/route.ts",
+            "src/server/notes.ts",
+        ):
+            if (app_dir / rel).is_file():
+                findings.append(
+                    StubFinding(
+                        file=rel,
+                        line=1,
+                        kind="template_leftover",
+                        message="template `notes` scaffolding left behind (not requested in approved ledger)",
+                    )
+                )
+
+    for path in sorted(src_root.rglob("*")):
+        if not path.is_file() or path.suffix not in (".ts", ".tsx", ".js", ".jsx"):
+            continue
+        if any(part in path.name for part in (".test.", ".spec.")):
+            continue
+        rel = path.relative_to(app_dir).as_posix()
+        text = path.read_text(errors="replace")
+        lines = text.splitlines()
+
+        # Check template `note` table leftover in schema.ts
+        if rel == "src/db/schema.ts" and not wants_notes:
+            for idx, line in enumerate(lines):
+                if re.search(r"""export\s+const\s+note\s*=\s*pgTable\s*\(\s*['"]note['"]""", line):
+                    findings.append(
+                        StubFinding(
+                            file=rel,
+                            line=idx + 1,
+                            kind="template_leftover",
+                            message="template `note` table still present in schema.ts (not requested in approved ledger)",
+                        )
+                    )
+
+        for idx, line in enumerate(lines):
+            if _TEMPLATE_MARKER_RE.search(line):
+                findings.append(
+                    StubFinding(
+                        file=rel,
+                        line=idx + 1,
+                        kind="template_leftover",
+                        message=f"template marker still present: {line.strip()[:100]}",
+                    )
+                )
+            if _TODO_RE.search(line) and not _is_deferred_line(lines, idx, has_deferred, deferred_words):
+                findings.append(
+                    StubFinding(
+                        file=rel,
+                        line=idx + 1,
+                        kind="todo_fixme",
+                        message=line.strip()[:120],
+                    )
+                )
+            if _NOT_IMPL_RE.search(line) and not _is_deferred_line(lines, idx, has_deferred, deferred_words):
+                findings.append(
+                    StubFinding(
+                        file=rel,
+                        line=idx + 1,
+                        kind="not_implemented",
+                        message=line.strip()[:120],
+                    )
+                )
+            if (_MOCK_IMPORT_RE.search(line) or _MOCK_CONST_RE.search(line)) and not _is_deferred_line(
+                lines, idx, has_deferred, deferred_words
+            ):
+                findings.append(
+                    StubFinding(
+                        file=rel,
+                        line=idx + 1,
+                        kind="mock_import",
+                        message=line.strip()[:120],
+                    )
+                )
+
+        # Single-line or multi-line console.log-only / empty event handlers
+        seen_handler_lines: set[int] = set()
+        for pat in (_CONSOLE_ONLY_HANDLER_RE, _FN_CONSOLE_ONLY_RE, _ARROW_CONSOLE_ONLY_RE):
+            for m in pat.finditer(text):
+                line_no = text[: m.start()].count("\n") + 1
+                if line_no in seen_handler_lines:
+                    continue
+                if not _is_deferred_line(lines, line_no - 1, has_deferred, deferred_words):
+                    seen_handler_lines.add(line_no)
+                    findings.append(
+                        StubFinding(
+                            file=rel,
+                            line=line_no,
+                            kind="console_only_handler",
+                            message=" ".join(m.group(0).split())[:120],
+                        )
+                    )
+
+    return findings
+
+
+# ------------------------------------------------------------------ browser runtime & Potemkin probe (F10, §6.1, §6.5)
+
+_RUNTIME_PROBE_MJS = r"""
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+const { chromium } = require("@playwright/test");
+
+const routes = JSON.parse(process.argv[2] || "[]");
+const baseURL = process.env.APP_URL || "http://web:3000";
+const SECRET_PARAM_RE = /(?:^|[?&#])(?:password|passwd|pwd|secret|token|api_?key|access_token|better_auth_secret)=([^&#]+)/i;
+const KEY_PREFIX_RE = /sk-or-v1-|sk_live_|sk_test_/i;
+
+function checkUrlSecret(u) {
+  if (!u) return null;
+  if (SECRET_PARAM_RE.test(u) || KEY_PREFIX_RE.test(u)) {
+    return u.replace(/([?&#](?:password|passwd|pwd|secret|token|api_?key|access_token|better_auth_secret)=)[^&#]+/gi, "$1[REDACTED]");
+  }
+  return null;
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  const report = {
+    routes: [],
+    console_errors: [],
+    page_errors: [],
+    failed_requests: [],
+    url_secret_leaks: [],
+    potemkin_findings: [],
+  };
+
+  try {
+    for (const route of routes) {
+      const ctx = await browser.newContext({ baseURL });
+      const page = await ctx.newPage();
+      const routeConsole = [];
+      const routePageErr = [];
+      const routeFailedReq = [];
+      const routeLeaks = [];
+      const networkUrls = [];
+
+      page.on("console", (msg) => {
+        if (msg.type() === "error") {
+          routeConsole.push(`${route}: ${msg.text().slice(0, 240)}`);
+        }
+      });
+      page.on("pageerror", (err) => {
+        routePageErr.push(`${route}: ${String(err.message || err).slice(0, 240)}`);
+      });
+      page.on("response", (res) => {
+        const st = res.status();
+        const u = res.url();
+        networkUrls.push(`${st} ${u}`);
+        if (st >= 400 && !u.endsWith("/favicon.ico")) {
+          routeFailedReq.push(`${route}: HTTP ${st} ${u.replace(baseURL, "")}`);
+        }
+      });
+      page.on("requestfailed", (req) => {
+        const errText = req.failure()?.errorText || "requestfailed";
+        const u = req.url();
+        if (errText === "net::ERR_ABORTED" || u.endsWith("/favicon.ico")) return;
+        routeFailedReq.push(`${route}: ${errText} ${u.replace(baseURL, "")}`);
+      });
+      page.on("request", (req) => {
+        const leak = checkUrlSecret(req.url());
+        if (leak) routeLeaks.push(`${route}: secret in request URL ${leak}`);
+      });
+      page.on("framenavigated", (frame) => {
+        const leak = checkUrlSecret(frame.url());
+        if (leak) routeLeaks.push(`${route}: secret in navigated URL ${leak}`);
+      });
+
+      let status = null;
+      let finalUrl = "";
+      let bodyLen = 0;
+      try {
+        const res = await page.goto(route, { waitUntil: "domcontentloaded", timeout: 25000 });
+        status = res ? res.status() : null;
+        await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => {});
+        await page.waitForTimeout(250);
+        finalUrl = page.url();
+        const leak = checkUrlSecret(finalUrl);
+        if (leak) routeLeaks.push(`${route}: secret in final URL ${leak}`);
+        bodyLen = await page.evaluate(() => (document.body?.innerText || "").trim().length);
+        if (bodyLen === 0) {
+          report.potemkin_findings.push(`${route}: rendered empty body`);
+        }
+
+        // Potemkin probe 1: dead anchor placeholders (# or javascript:void)
+        const deadLinks = await page.evaluate(() => {
+          const out = [];
+          for (const a of document.querySelectorAll("a[href]")) {
+            const href = (a.getAttribute("href") || "").trim();
+            const testid = a.getAttribute("data-testid") || "";
+            if (testid.startsWith("deferred")) continue;
+            if (href === "#" || href.toLowerCase().startsWith("javascript:")) {
+              out.push((a.textContent || "").trim().slice(0, 40) || testid || href);
+            }
+          }
+          return out;
+        });
+        for (const dl of deadLinks) {
+          report.potemkin_findings.push(`${route}: dead link placeholder (${dl})`);
+        }
+
+        // Potemkin probe 2: standalone non-submit buttons outside forms
+        const candidateBtns = await page.evaluate(() => {
+          const out = [];
+          const btns = Array.from(document.querySelectorAll('button:not([disabled]), [role="button"]'));
+          for (let i = 0; i < btns.length; i++) {
+            const el = btns[i];
+            const rect = el.getBoundingClientRect();
+            if (rect.width === 0 || rect.height === 0) continue;
+            const testid = el.getAttribute("data-testid") || "";
+            const txt = (el.textContent || "").trim();
+            if (testid.startsWith("deferred") || /deferred|coming soon|sign out|log ?out/i.test(txt)) continue;
+            const inForm = Boolean(el.closest("form"));
+            const btype = (el.getAttribute("type") || "").toLowerCase();
+            if (inForm && (btype === "" || btype === "submit")) continue;
+            el.setAttribute("data-ab-probe-idx", String(i));
+            out.push({ idx: i, label: (txt || testid || `button#${i}`).slice(0, 40) });
+          }
+          return out.slice(0, 15);
+        });
+
+        for (const b of candidateBtns) {
+          const sel = `[data-ab-probe-idx="${b.idx}"]`;
+          const loc = page.locator(sel).first();
+          if ((await loc.count()) === 0) continue;
+          const beforeUrl = page.url();
+          const beforeHtml = await page.evaluate(() => document.body.innerHTML);
+          const beforeNet = networkUrls.length;
+          try {
+            await loc.click({ timeout: 2000 });
+            await page.waitForTimeout(300);
+          } catch {
+            continue;
+          }
+          const afterUrl = page.url();
+          const afterHtml = await page.evaluate(() => document.body.innerHTML);
+          const afterNet = networkUrls.length;
+          if (afterUrl === beforeUrl && afterHtml === beforeHtml && afterNet === beforeNet) {
+            report.potemkin_findings.push(`${route}: clicking button "${b.label}" had no observable effect (no URL, DOM, or network change)`);
+          }
+          if (afterUrl !== beforeUrl) {
+            await page.goto(route, { waitUntil: "domcontentloaded", timeout: 15000 }).catch(() => {});
+          }
+        }
+      } catch (e) {
+        routePageErr.push(`${route}: navigation error ${String(e.message || e).slice(0, 200)}`);
+      } finally {
+        await ctx.close();
+      }
+
+      report.routes.push({ route, status, finalUrl: finalUrl.replace(baseURL, ""), bodyLen });
+      report.console_errors.push(...routeConsole);
+      report.page_errors.push(...routePageErr);
+      report.failed_requests.push(...routeFailedReq);
+      report.url_secret_leaks.push(...routeLeaks);
+    }
+  } finally {
+    await browser.close();
+  }
+  console.log(JSON.stringify(report));
+})();
+"""
+
+
+# ------------------------------------------------------------------ Playwright report parser
+
+def _strip_ansi(text: str) -> str:
+    return _ANSI_RE.sub("", text)
+
+
+def _clean_symptom(error_obj: dict[str, Any] | None) -> str:
+    if not error_obj:
+        return "assertion failed"
+    msg = _strip_ansi(str(error_obj.get("message") or error_obj.get("value") or ""))
+    lines = [l.strip() for l in msg.splitlines() if l.strip()]
+    if not lines:
+        return "assertion failed"
+    # Keep up to 3 concise lines (often: Locator + Expected + Received)
+    picked = [l for l in lines if not l.startswith("at ")][:3]
+    return REDACTOR.text(" | ".join(picked))[:320]
+
+
+def _ledger_map(ledger: Ledger) -> tuple[dict[str, str], set[str]]:
+    """Return ({check_id: ledger_id}, set_of_negative_check_ids)."""
+    mapping: dict[str, str] = {}
+    negatives: set[str] = set()
+    for entry in ledger.entries.values():
+        for cid in entry.acceptance:
+            mapping[cid] = entry.id
+        for cid in entry.negative:
+            mapping[cid] = entry.id
+            negatives.add(cid)
+    return mapping, negatives
+
+
+def _infer_kind(check_id: str, title: str, negatives: set[str]) -> Literal["behavioral", "state", "negative", "unknown"]:
+    if check_id in negatives or check_id.endswith("n") or "negative" in title.lower():
+        return "negative"
+    if any(k in title.lower() for k in ("round-trip", "db", "database", "persist", "reload")):
+        return "state"
+    return "behavioral"
+
+
+def parse_playwright_report(
+    report: dict[str, Any],
+    ledger: Ledger,
+    *,
+    evidence_virtual_prefix: str,
+) -> list[CheckResult]:
+    """Parse Playwright JSON reporter output into compact shaped `CheckResult` rows."""
+    cid_to_ledger, negatives = _ledger_map(ledger)
+    results: list[CheckResult] = []
+    idx = 0
+
+    def walk_suite(suite: dict[str, Any], file_hint: str = "") -> None:
+        nonlocal idx
+        fname = suite.get("file") or file_hint
+        for spec in suite.get("specs") or []:
+            title = str(spec.get("title") or "").strip()
+            for t in spec.get("tests") or []:
+                idx += 1
+                matches = CHECK_ID_RE.findall(title)
+                if matches:
+                    linked_match = next((x for x in matches if x in cid_to_ledger), None)
+                    ac_match = next((x for x in matches if x.startswith("AC-")), None)
+                    cid = linked_match or ac_match or matches[0]
+                else:
+                    cid = f"{Path(fname).stem or 'check'}-{idx:02d}"
+                clean_title = CHECK_ID_RE.sub("", title).strip(" []:-–—") or title
+                runs = t.get("results") or []
+                last = runs[-1] if runs else {}
+                raw_status = str(last.get("status") or t.get("status") or "")
+                if raw_status in ("passed", "expected"):
+                    status: Literal["pass", "fail", "skipped", "error"] = "pass"
+                elif raw_status == "skipped":
+                    status = "skipped"
+                elif raw_status in ("failed", "timedOut", "unexpected"):
+                    status = "fail"
+                else:
+                    status = "error"
+
+                symptom: str | None = None
+                if status in ("fail", "error"):
+                    err = last.get("error") or ((last.get("errors") or [None])[0])
+                    symptom = _clean_symptom(err)
+
+                evidence_path: str | None = None
+                attachments = last.get("attachments") or []
+                # Prefer screenshot or trace on failure
+                for preferred in ("trace", "screenshot"):
+                    att = next((a for a in attachments if a.get("name") == preferred and a.get("path")), None)
+                    if att:
+                        raw_p = str(att["path"])
+                        if "/runner/results/" in raw_p:
+                            rel = raw_p.split("/runner/results/", 1)[-1]
+                        elif "results/" in raw_p:
+                            rel = raw_p.split("results/", 1)[-1]
+                        else:
+                            rel = Path(raw_p).name
+                        evidence_path = f"{evidence_virtual_prefix}/{rel}"
+                        break
+                if not evidence_path and status in ("fail", "error"):
+                    evidence_path = f"{evidence_virtual_prefix}/report.json"
+
+                results.append(
+                    CheckResult(
+                        id=cid,
+                        ledger_id=cid_to_ledger.get(cid),
+                        status=status,
+                        kind=_infer_kind(cid, title, negatives),
+                        title=clean_title[:120],
+                        symptom=symptom,
+                        evidence_path=evidence_path,
+                    )
+                )
+        for child in suite.get("suites") or []:
+            walk_suite(child, fname)
+
+    for top in report.get("suites") or []:
+        walk_suite(top)
+    return results
+
+
+# ------------------------------------------------------------------ VerificationRunner
+
+class VerificationRunner:
+    """Executes the full deterministic verification pipeline against a project's Docker stack."""
+
+    def __init__(self, stack: Stack, ledger: Ledger, *, workers: int = 2) -> None:
+        self.stack = stack
+        self.project = stack.project
+        self.ledger = ledger
+        self.workers = max(1, min(int(workers), 2))
+
+    # -- static layer
+    def _run_in_web(self, command: str, log_file: Path, log_ref: str, *, timeout: int = 240) -> LayerResult:
+        p = _run(
+            ["docker", "exec", "-w", "/app", self.stack.container("web"), "bash", "-lc", command],
+            check=False,
+            timeout=timeout,
+        )
+        raw = REDACTOR.text(p.stdout + p.stderr)
+        log_file.write_text(f"$ {command}\n{raw}")
+        if p.returncode == 0:
+            return LayerResult(ok=True, summary="clean", log_path=log_ref)
+        shaped = shape(raw, p.returncode, log_ref, limit=600)
+        first = " | ".join(l.strip() for l in shaped.splitlines()[:4] if l.strip())
+        return LayerResult(ok=False, summary=first[:280], log_path=log_ref)
+
+    def _run_next_build_oneoff(self, log_file: Path, log_ref: str, *, timeout: int = 300) -> LayerResult:
+        """Run `next build` in a one-off container beside the dev server (Phase 0 F15).
+
+        Mounts an anonymous `/app/.next` volume so the dev server's `next_cache` is never
+        clobbered, applies strict memory/cpu/pid limits, and always removes the container.
+        """
+        web_c = self.stack.container("web")
+        info_p = _run(["docker", "inspect", web_c], check=False, timeout=30)
+        if info_p.returncode != 0:
+            return LayerResult(ok=False, summary="web container missing; cannot run one-off build", log_path=log_ref)
+        info = json.loads(info_p.stdout)[0]
+        image = info["Config"]["Image"]
+        networks = list((info.get("NetworkSettings", {}).get("Networks") or {}).keys())
+        nm_mount = next((m for m in info.get("Mounts") or [] if m.get("Destination") == "/app/node_modules"), None)
+        if not nm_mount or not nm_mount.get("Name"):
+            return LayerResult(ok=False, summary="node_modules volume not found on web container", log_path=log_ref)
+
+        build_name = f"{self.stack.name}-build-{uuid.uuid4().hex[:6]}"
+        secrets = self.project.secrets()
+        port = self.project.meta["port"]
+        argv = [
+            "docker", "run", "--rm",
+            "--name", build_name,
+            "--memory", "1200m",
+            "--cpus", "4",
+            "--pids-limit", "512",
+        ]
+        if networks:
+            argv += ["--network", networks[0]]
+        argv += [
+            "-v", f"{self.project.app.resolve()}:/app",
+            "-v", f"{nm_mount['Name']}:/app/node_modules",
+            "-v", "/app/.next",
+            "-w", "/app",
+            "-e", "DATABASE_URL=postgres://app:app@db:5432/app",
+            "-e", f"BETTER_AUTH_SECRET={secrets.get('BETTER_AUTH_SECRET', '')}",
+            "-e", f"BETTER_AUTH_URL=http://localhost:{port}",
+            "-e", "TRUSTED_ORIGINS=http://web:3000",
+            "-e", "NEXT_TELEMETRY_DISABLED=1",
+            "-e", "CI=true",
+            image,
+            "pnpm", "build",
+        ]
+        try:
+            p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=clean_env())
+            raw = REDACTOR.text(p.stdout + p.stderr)
+            code = p.returncode
+        except subprocess.TimeoutExpired as e:
+            out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+            err = e.stderr.decode(errors="replace") if isinstance(e.stderr, bytes) else (e.stderr or "")
+            raw = REDACTOR.text(out + err + f"\n[timed out after {timeout}s]")
+            code = 124
+        finally:
+            _run(["docker", "rm", "-f", "-v", build_name], check=False, timeout=30)
+
+        log_file.write_text(f"$ docker run (one-off) pnpm build\n{raw}")
+        if code == 0:
+            return LayerResult(ok=True, summary="next build clean (one-off container)", log_path=log_ref)
+        shaped = shape(raw, code, log_ref, limit=600)
+        first = " | ".join(l.strip() for l in shaped.splitlines()[:4] if l.strip())
+        return LayerResult(ok=False, summary=first[:280], log_path=log_ref)
+
+    def _run_migration_check(self, log_file: Path, log_ref: str) -> LayerResult:
+        """Verify Drizzle migration integrity + clean dry-run on a scratch database + live migrate."""
+        db_c = self.stack.container("db")
+        web_c = self.stack.container("web")
+        scratch_db = f"app_mig_{uuid.uuid4().hex[:8]}"
+        chunks: list[str] = []
+
+        # 1. drizzle-kit check (verifies journal & snapshots)
+        chk = _run(
+            ["docker", "exec", "-w", "/app", web_c, "pnpm", "exec", "drizzle-kit", "check"],
+            check=False,
+            timeout=90,
+        )
+        chunks.append(f"$ pnpm exec drizzle-kit check (exit {chk.returncode})\n{chk.stdout}{chk.stderr}")
+
+        # 2. Scratch DB dry-run: prove all migrations apply cleanly from scratch
+        dry_code = 1
+        _run(["docker", "exec", db_c, "psql", "-U", "app", "-d", "postgres", "-c", f'CREATE DATABASE "{scratch_db}";'], check=False, timeout=30)
+        try:
+            dry = _run(
+                [
+                    "docker", "exec", "-w", "/app",
+                    "-e", f"DATABASE_URL=postgres://app:app@db:5432/{scratch_db}",
+                    web_c, "pnpm", "db:migrate",
+                ],
+                check=False,
+                timeout=120,
+            )
+            dry_code = dry.returncode
+            chunks.append(f"$ pnpm db:migrate [scratch {scratch_db}] (exit {dry.returncode})\n{dry.stdout}{dry.stderr}")
+        finally:
+            _run(
+                ["docker", "exec", db_c, "psql", "-U", "app", "-d", "postgres", "-c", f'DROP DATABASE IF EXISTS "{scratch_db}" WITH (FORCE);'],
+                check=False,
+                timeout=30,
+            )
+
+        # 3. Live DB migrate (idempotent; ensures live DB has latest schema)
+        live = _run(["docker", "exec", "-w", "/app", web_c, "pnpm", "db:migrate"], check=False, timeout=120)
+        chunks.append(f"$ pnpm db:migrate [live] (exit {live.returncode})\n{live.stdout}{live.stderr}")
+
+        raw = REDACTOR.text("\n\n".join(chunks))
+        log_file.write_text(raw)
+        ok = chk.returncode == 0 and dry_code == 0 and live.returncode == 0
+        if ok:
+            return LayerResult(ok=True, summary="drizzle-kit check + scratch dry-run + live migrate clean", log_path=log_ref)
+        bad = [
+            name
+            for name, code in (("drizzle-kit check", chk.returncode), ("scratch dry-run", dry_code), ("live migrate", live.returncode))
+            if code != 0
+        ]
+        return LayerResult(ok=False, summary=f"failed: {', '.join(bad)}", log_path=log_ref)
+
+    # -- runtime & Potemkin browser probe
+    def _run_runtime_probe(self, page_routes: list[str], verify_dir: Path) -> dict[str, Any]:
+        runner_c = self.stack.container("runner")
+        probe_host = verify_dir / "runtime_probe.mjs"
+        probe_host.write_text(_RUNTIME_PROBE_MJS)
+        _run(["docker", "cp", str(probe_host), f"{runner_c}:/runner/runtime_probe.mjs"], check=False, timeout=30)
+        p = _run(
+            ["docker", "exec", "-w", "/runner", runner_c, "node", "/runner/runtime_probe.mjs", json.dumps(page_routes)],
+            check=False,
+            timeout=240,
+        )
+        raw_out = (p.stdout or "").strip()
+        data: dict[str, Any]
+        try:
+            data = json.loads(raw_out.splitlines()[-1])
+        except (json.JSONDecodeError, IndexError):
+            data = {
+                "routes": [],
+                "console_errors": [],
+                "page_errors": [f"runtime probe failed (exit {p.returncode}): {REDACTOR.text((p.stderr or p.stdout)[-400:])}"],
+                "failed_requests": [],
+                "url_secret_leaks": [],
+                "potemkin_findings": [],
+            }
+        write_json(verify_dir / "runtime_probe.json", data)
+        return data
+
+    # -- Playwright visible regression suite
+    def _run_playwright_suite(
+        self,
+        verify_dir: Path,
+        evidence_virtual_prefix: str,
+    ) -> tuple[list[CheckResult], bool]:
+        acc_dir = self.project.harness / "acceptance"
+        specs = list_spec_files(acc_dir)
+        if not specs:
+            return [], False
+
+        runner_c = self.stack.container("runner")
+        _run(["docker", "exec", runner_c, "sh", "-c", "rm -rf /runner/checks /runner/results && mkdir -p /runner/checks /runner/results"], check=True, timeout=30)
+
+        for spec in specs:
+            rel = spec.relative_to(acc_dir)
+            if rel.parent != Path("."):
+                _run(["docker", "exec", runner_c, "mkdir", "-p", f"/runner/checks/{rel.parent.as_posix()}"], check=True, timeout=30)
+            _run(["docker", "cp", str(spec), f"{runner_c}:/runner/checks/{rel.as_posix()}"], check=True, timeout=30)
+
+        p = _run(
+            [
+                "docker", "exec", "-w", "/runner",
+                "-e", f"PW_WORKERS={self.workers}",
+                runner_c, "npx", "playwright", "test",
+            ],
+            check=False,
+            timeout=480,
+        )
+        (verify_dir / "playwright-stdout.log").write_text(REDACTOR.text(p.stdout + p.stderr))
+
+        pw_dir = verify_dir / "playwright"
+        if pw_dir.exists():
+            shutil.rmtree(pw_dir)
+        pw_dir.mkdir(parents=True)
+        _run(["docker", "cp", f"{runner_c}:/runner/results/.", str(pw_dir)], check=False, timeout=60)
+
+        report_path = pw_dir / "report.json"
+        if not report_path.is_file():
+            err_msg = REDACTOR.text((p.stderr or p.stdout).strip()[-300:]) or "Playwright produced no report.json"
+            return [
+                CheckResult(
+                    id="PLAYWRIGHT",
+                    status="error",
+                    kind="unknown",
+                    title="Playwright runner execution",
+                    symptom=err_msg,
+                    evidence_path=f"{evidence_virtual_prefix}/../playwright-stdout.log",
+                )
+            ], False
+
+        raw_report = json.loads(report_path.read_text())
+        checks = parse_playwright_report(raw_report, self.ledger, evidence_virtual_prefix=evidence_virtual_prefix)
+        regression_ok = p.returncode == 0 and bool(checks) and all(c.status == "pass" for c in checks)
+        return checks, regression_ok
+
+    # -- full pipeline
+    def run(self, run_id: str) -> RunReport:
+        """Execute every verification layer and persist full artifacts to `.harness/runs/<run>/verify/`."""
+        t0 = time.perf_counter()
+        verify_dir = self.project.harness / "runs" / run_id / "verify"
+        verify_dir.mkdir(parents=True, exist_ok=True)
+        ev_virtual = f"/runs/{run_id}/verify"
+
+        # 1. Hash verification
+        hres = verify_hashes(self.project.harness)
+
+        # 2. Static layer
+        static: dict[str, LayerResult] = {}
+        static["typecheck"] = self._run_in_web("pnpm typecheck", verify_dir / "typecheck.log", f"{ev_virtual}/typecheck.log")
+        static["lint"] = self._run_in_web("pnpm lint", verify_dir / "lint.log", f"{ev_virtual}/lint.log")
+        static["migrations"] = self._run_migration_check(verify_dir / "migrations.log", f"{ev_virtual}/migrations.log")
+        static["build"] = self._run_next_build_oneoff(verify_dir / "next-build.log", f"{ev_virtual}/next-build.log")
+        static_ok = all(lr.ok for lr in static.values())
+
+        # 3. Boot/runtime layer (HTTP boot gate + Playwright browser runtime + F10 URL check + Potemkin probes)
+        boot: BootResult = boot_gate(self.stack)
+        static_routes, _ = discover_routes(self.project.app)
+        page_routes = [r for r in static_routes if not r.startswith("/api/") and r != "/api"]
+        console_errors: list[str] = []
+        page_errors: list[str] = []
+        failed_requests: list[str] = []
+        url_secret_leaks: list[str] = []
+        potemkin_findings: list[str] = []
+
+        if boot.healthy and page_routes:
+            probe = self._run_runtime_probe(page_routes, verify_dir)
+            console_errors = [REDACTOR.text(x) for x in probe.get("console_errors") or []]
+            page_errors = [REDACTOR.text(x) for x in probe.get("page_errors") or []]
+            failed_requests = [REDACTOR.text(x) for x in probe.get("failed_requests") or []]
+            url_secret_leaks = [REDACTOR.text(x) for x in probe.get("url_secret_leaks") or []]
+            potemkin_findings = [REDACTOR.text(x) for x in probe.get("potemkin_findings") or []]
+
+        boot_ok = (
+            boot.ok
+            and not console_errors
+            and not page_errors
+            and not failed_requests
+            and not url_secret_leaks
+        )
+        potemkin_ok = not potemkin_findings
+
+        # 4. End-to-end + Data round-trip + Negative + Full Regression Playwright suite
+        checks: list[CheckResult] = []
+        regression_ok = False
+        if boot.healthy:
+            checks, regression_ok = self._run_playwright_suite(verify_dir, f"{ev_virtual}/playwright")
+
+        # Capture server logs for post-mortem diagnosis (TeleGen §6.2)
+        (verify_dir / "web.log").write_text(REDACTOR.text(self.stack.logs("web", 300)))
+
+        # 5. Stub & template-leftover scan (§6.5)
+        stubs = scan_stubs(self.project.app, self.ledger)
+        stub_findings = [s.format() for s in stubs]
+        stub_scan_ok = not stub_findings
+
+        # 6. Ledger coverage check (every approved/done non-deferred entry has ≥1 linked passing check)
+        missing_cov = set(check_ledger_coverage(self.ledger, self.project.harness / "acceptance", include_done=True))
+        passed_ids = {c.id for c in checks if c.status == "pass"}
+        for entry in self.ledger.by_status("approved", "done"):
+            if not any(cid in passed_ids for cid in entry.checks):
+                missing_cov.add(entry.id)
+
+        git_sha = self.project.head()
+        ws_hash = git_workspace_hash(self.project.app)
+
+        report = RunReport(
+            run_id=run_id,
+            git_sha=git_sha,
+            workspace_hash=ws_hash,
+            hashes_ok=hres.ok,
+            hash_detail=hres.summary(),
+            static_ok=static_ok,
+            static=static,
+            boot_ok=boot_ok,
+            boot_summary=boot.summary().splitlines()[0],
+            routes=boot.routes,
+            console_errors=console_errors,
+            page_errors=page_errors,
+            failed_requests=failed_requests,
+            url_secret_leaks=url_secret_leaks,
+            checks=checks,
+            regression_ok=regression_ok,
+            missing_ledger_checks=sorted(missing_cov),
+            stub_scan_ok=stub_scan_ok,
+            stub_findings=stub_findings,
+            potemkin_ok=potemkin_ok,
+            potemkin_findings=potemkin_findings,
+            duration_s=round(time.perf_counter() - t0, 2),
+            evidence_dir=ev_virtual,
+        )
+        write_json(verify_dir / "run_report.json", report.model_dump())
+        write_json(self.project.harness / "runs" / "latest_run_report.json", report.model_dump())
+        return report

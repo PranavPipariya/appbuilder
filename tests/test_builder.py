@@ -158,6 +158,7 @@ def test_builder_subagent_permissions_memory_steering_and_ledger(tmp_path: Path)
             p, stack, sup, ledger, settings, tracer, steering, budget,
             Profile(kind="developer"), InMemorySaver(),
             orchestrator_model=orch_m, builder_model=builder_m, post_edit_enabled=False,
+            done_gate_enabled=False,
         )
         cfg = {"configurable": {"thread_id": "t1"}}
         return await agent.ainvoke({"messages": [HumanMessage(content="Build the habits page")]}, cfg)
@@ -280,6 +281,7 @@ def test_turn_commit_and_undo_command(tmp_path: Path):
             p, sess.stack, sess.supervisor, sess.ledger, sess.settings, sess.tracer,
             sess.steering, sess.budget, sess.profile, InMemorySaver(),
             orchestrator_model=orch_m, builder_model=builder_m, post_edit_enabled=False,
+            done_gate_enabled=False,
         )
         await sess.run_turn("Build Focus Board home heading")
         assert "Focus Board" in (p.app / "src" / "app" / "page.tsx").read_text()

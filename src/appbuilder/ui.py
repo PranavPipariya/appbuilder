@@ -31,23 +31,30 @@ from .redact import REDACTOR
 from .stack import Stack, StackError
 from .supervise import Supervisor
 from .trace import BudgetExceeded, BudgetGuard, Tracer
+from .verifier import (
+    DoneGate,
+    Verdict,
+    load_latest_verdict,
+    render_results_table,
+    update_verdict_commit_sha,
+)
 from .workspace import Project
 
 ACCENT = "#8B5CF6"
 THREAD = {"configurable": {"thread_id": "main"}, "recursion_limit": 500}
 LATER = {
-    "/plan": 2, "/checks": 4, "/decisions": 6, "/deploy": 8,
+    "/plan": 2, "/decisions": 6, "/deploy": 8,
 }
 HELP = [
     ("/status", "project, services, ledger summary, git head"),
     ("/preview", "run the boot gate and print the local preview URL if it passes"),
     ("/intent", "show the current intent ledger"),
+    ("/checks", "show the latest verification results table"),
     ("/undo", "revert the last turn commit (reversible git revert)"),
     ("/cost", "spend this turn, by role, and by phase"),
     ("/profile", "change how the harness talks to you"),
     ("/settings", "show settings; `/settings cap 3`, `/settings timeout 30|off`, `/settings model <role> <id>`"),
     ("/plan", "plan card (Phase 2)"),
-    ("/checks", "verification results (Phase 4)"),
     ("/decisions", "decision report (Phase 6)"),
     ("/deploy", "preview → approval → production (Phase 8)"),
     ("/quit", "leave; the project and its history are kept (`appbuilder resume <name>`)"),
@@ -97,6 +104,9 @@ class Session:
         self.phase = "build"
         self.run_started: float | None = None
         self.agent = None
+        self.done_gate: DoneGate | None = None
+        self.latest_verdict: Verdict | None = load_latest_verdict(project.harness)
+        self._turn_verdicts: list[Verdict] = []
         self._subagent_names: dict[str, str] = {}
         self._pending_subagents: deque[str] = deque()
         self._last_subagent_role: str = "subagent"
@@ -128,6 +138,13 @@ class Session:
         elif ev.get("type") in ("model_call", "tool_call"):
             self.activity = "working"
 
+    def _on_verdict(self, verdict: Verdict) -> None:
+        self.latest_verdict = verdict
+        self._turn_verdicts.append(verdict)
+
+    def _set_done_gate(self, gate: DoneGate) -> None:
+        self.done_gate = gate
+
     def _toolbar(self):
         running = self.task is not None and not self.task.done()
         elapsed = f"{time.time() - self.run_started:.0f}s" if running and self.run_started else ""
@@ -135,6 +152,12 @@ class Session:
             f"<b>{self.project.slug}</b>",
             self.phase,
             f"ledger: {self.ledger.summary()}",
+        ]
+        if self.latest_verdict is not None:
+            passed = sum(1 for c in self.latest_verdict.checks if c.status == "pass")
+            total = len(self.latest_verdict.checks)
+            parts.append(f"checks {passed}/{total}")
+        parts += [
             self.activity if running else "ready",
             f"${self.tracer.run_cost():.3f} turn",
             f"${sum(self.tracer.project_cost().values()):.2f} project",
@@ -183,6 +206,8 @@ class Session:
                 self.agent = await build_orchestrator(
                     self.project, self.stack, self.supervisor, self.ledger,
                     self.settings, self.tracer, self.steering, self.budget, self.profile, cp,
+                    on_verdict=self._on_verdict,
+                    on_done_gate=self._set_done_gate,
                 )
                 await self._show_resume_state()
                 with patch_stdout(raw=True):
@@ -198,6 +223,8 @@ class Session:
             self.console.print(Panel(Markdown(last.content[:1500]), title="resumed · last reply", border_style="dim"))
         if self.ledger.entries:
             self.console.print(Text.from_markup(f"[dim]ledger: {self.ledger.summary()}[/]"))
+        if self.latest_verdict is not None:
+            self.console.print(render_results_table(self.latest_verdict, ledger=self.ledger))
         if state and state.interrupts:
             self.console.print("[yellow]A run was paused waiting for you; send any message to continue it.[/]")
 
@@ -233,6 +260,7 @@ class Session:
         self.run_started = time.time()
         self.activity = "starting"
         self._pending_subagents.clear()
+        self._turn_verdicts.clear()
         turn = max(int(self.project.meta.get("turn", 0)), self.ledger.turn) + 1
         self.ledger.start_turn(turn)
         self.project.update_meta(turn=turn)
@@ -262,8 +290,18 @@ class Session:
                 summary = " ".join(text.strip().splitlines())[:72]
                 sha = await asyncio.to_thread(self.project.commit_turn, f"turn {turn}: {summary}")
                 if sha:
+                    await asyncio.to_thread(update_verdict_commit_sha, self.project, self.tracer.run_id, sha)
+                    self.latest_verdict = load_latest_verdict(self.project.harness) or self.latest_verdict
                     self.console.print(Text.from_markup(f"[dim]  committed turn {turn} ({sha[:8]})[/]"))
             spent = self.tracer.run_cost()
+            if self._turn_verdicts:
+                v = self.latest_verdict or self._turn_verdicts[-1]
+                self.console.print(render_results_table(v, ledger=self.ledger, turn_cost_usd=spent))
+            if self.done_gate is not None and self.done_gate.blocked_exhausted and self.done_gate.last_result:
+                self.console.print(
+                    "[yellow]⚠ DoneGate stopped after repeated unmet verification conditions:[/]\n"
+                    + "\n".join(f"  • {f}" for f in self.done_gate.last_result.failures)
+                )
             self.console.print(Text.from_markup(f"[dim]  ${spent:.4f} this turn · {time.time() - self.run_started:.0f}s[/]"))
             self.activity = "idle"
 
@@ -378,6 +416,13 @@ class Session:
                 self.console.print(f"[yellow]No preview — {boot.summary()}[/]")
         elif cmd == "/intent":
             self.console.print(Panel(self.ledger.render(include_rejected=True), title=f"intent ledger · {self.ledger.summary()}", border_style=ACCENT))
+        elif cmd == "/checks":
+            verdict = self.latest_verdict or load_latest_verdict(self.project.harness)
+            if verdict is None:
+                self.console.print("[dim]No verification run yet.[/]")
+            else:
+                self.latest_verdict = verdict
+                self.console.print(render_results_table(verdict, ledger=self.ledger))
         elif cmd == "/undo":
             try:
                 reverted_sha, subject, new_head = await asyncio.to_thread(self.project.undo_last_turn)
