@@ -34,7 +34,7 @@ export function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
   return (
     <main className="mx-auto flex w-full max-w-sm flex-col gap-4 p-8">
       <h1 className="text-2xl font-semibold">{title}</h1>
-      <form onSubmit={onSubmit} className="flex flex-col gap-3" data-testid={`${mode}-form`}>
+      <form method="post" onSubmit={onSubmit} className="flex flex-col gap-3" data-testid={`${mode}-form`}>
         {mode === "sign-up" && (
           <label className="flex flex-col gap-1">
             Name

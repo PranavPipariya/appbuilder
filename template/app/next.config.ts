@@ -1,7 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  // The verifier's browser reaches the dev server as http://web:3000.
+  allowedDevOrigins: ["web"],
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {
