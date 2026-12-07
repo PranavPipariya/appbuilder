@@ -13,7 +13,7 @@ Checked 7 Dec 2026 against the pinned versions below. Spikes live in `spikes/` a
 | Image | Tag | arm64 |
 |---|---|---|
 | app base | `node:26-bookworm-slim` | yes |
-| Postgres | `postgres:17-alpine` (18 also available; final choice matches Neon's default, checked in the template step) | yes |
+| Postgres | `postgres:18-alpine` (Neon's default for new projects is 18, per its version policy page updated 20 Nov 2026) | yes |
 | Playwright | `mcr.microsoft.com/playwright:v1.65.2-noble` | yes |
 | S3 | `chrislusf/seaweedfs:4.56` | yes |
 | Mail | `axllent/mailpit:v1.34.1` | yes |
@@ -23,25 +23,36 @@ Checked 7 Dec 2026 against the pinned versions below. Spikes live in `spikes/` a
 
 | # | Spike | Result | Notes |
 |---|---|---|---|
-| 1 | Tool calls + structured Verdict on real models | **waiting for key** | |
+| 1 | Tool calls + structured Verdict on real models | **PASS** (with F6) | deepagents tool loop works on Haiku 5.5 and DeepSeek V4 Flash (2 tool calls each, correct answer). Verdict schema: `ToolStrategy` works on DeepSeek V4 Flash, GPT-5.6 Terra and Gemini 3.1 Pro; `ProviderStrategy` fails on Terra ("Provider returned error"). |
 | 2 | Subagent `fork` vs `isolated`, structured return | **PASS** | Fork sees the parent conversation and gets its own instructions with the task; isolated sees only the task; `ToolStrategy` result reaches the parent as JSON. `fork` is marked beta. |
 | 3 | Per-subagent filesystem permissions | **PASS** | Builder: writes `/app`, denied on `/acceptance` writes and `/hidden` reads. Verifier: writes `/acceptance`, reads `/hidden`, denied on `/app` writes. Subagent permissions replace the parent's. |
 | 4 | `CompositeBackend` routing | **PASS** | Each prefix lands in its own host directory. |
 | 5 | `execute` via `docker exec` as a `SandboxBackendProtocol` | **PASS** | Runs in the container (aarch64, Node 26). Timeout kills the whole process tree. Needed `setsid -w`: plain `setsid` forks and returns immediately, which left processes running. |
 | 6 | `interrupt_on` + SQLite checkpointer across a restart | **PASS** | Pauses before the tool runs; a fresh process resumes with approval and the tool runs exactly once. |
 | 7 | v3 streaming | **PASS** | Ordered events (`seq`), tool calls from root and subagents, interrupts, `abort()`. v3 is marked experimental. Subagent events arrive under a `tools:<id>` namespace, so the UI maps each `task` call id to its subagent name. |
-| 8 | Prompt-cache hit rate through OpenRouter | **waiting for key** | See finding F1. |
+| 8 | Prompt-cache hit rate through OpenRouter | **PASS** (with F1) | ~10k-token stable prefix, 3 calls each. Haiku 5.5 **without** `cache_control`: 0% hits. **With** one `cache_control` block on the prefix: 100% hits from call 2 (9,882 of 9,897 tokens), cost per call $0.00099 → $0.00010. DeepSeek V4 Flash caches automatically: 97%. |
 | 9 | Parallel dispatch + lock middleware | **PASS** | Default dispatch is parallel (two 1s tools took 1.02s) and same-path edits **do race** without locks. A per-path `awrap_tool_call` lock serializes them (2.02s), other paths stay parallel, results keep call order. |
 | 10 | Forced low-threshold summarization | **PASS** | Summarization fired; the injected ledger was present on all 11 model calls; evicted history saved to disk. |
 | 11 | Large tool result offload | **PASS** | A ~108k-char log became a 1.5k-char path + preview; the model read the tail back with `read_file`. |
 | 12 | Esc mid-tool-call | **PASS** | Cancel leaves the state at the dangling call; the next run patches it ("did not complete - no result was recorded"). Git reconciliation is harness code, built in Phase 1. |
 | 13 | Key isolation | **PASS** | With the key in the harness process env: not in container env, only `/app` mounted, not found anywhere on the container filesystem. |
-| 14 | Vision for the screenshot judge | **waiting for key** | |
+| 14 | Vision for the screenshot judge | **PASS** | A generated screenshot with a yes/no rubric via `ToolStrategy`: Haiku 5.5 ($0.0001) and Gemini 3.6 Flash ($0.0017) both answered all three items correctly. Dev judge: Gemini 3.6 Flash (a different family from the builder); Haiku 5.5 as the cheap fallback. |
 
 ## Findings that change the build
 
-- **F1. deepagents' prompt caching only activates for `ChatAnthropic`, not `ChatOpenRouter`.** `langchain-openrouter` passes text blocks with `cache_control` through unchanged, so we write our own small caching middleware that marks breakpoints on the stable prefix for Anthropic models. Spike 8 measures the hit rate once the key is in. Until then the cost estimates assume caching works.
+- **F1. deepagents' prompt caching only activates for `ChatAnthropic`, not `ChatOpenRouter`, and without it Anthropic models get 0% cache hits through OpenRouter.** `langchain-openrouter` passes text blocks with `cache_control` through unchanged, and one marker on the stable prefix gives 100% hits (spike 8): a 10× cost difference per call. Our own caching middleware is required in Phase 1. The CostMeter must also price cache **writes** (Anthropic charges a premium on the first call), which the spike meter doesn't yet.
 - **F2. Filesystem permissions don't cover `execute`.** They apply to the built-in file tools only. That's fine for us because the separation is physical as well: the builder's container mounts only `app/`, so its shell can't reach `.harness/` at all. The verifier and explorer get no `execute` into the app container.
 - **F3. Without locks, parallel edits to the same file race** (spike 9). The lock middleware is required, not optional.
 - **F4. `fork` subagents and v3 streaming are both marked beta/experimental.** We pin exactly. If either changes, the fallbacks are an isolated intent subagent given an explicit conversation digest, and `astream(version="v2", subgraphs=True)`.
 - **F5. `docker exec` clients don't kill what they started.** Killing the client on timeout leaves the command running inside the container; the backend has to kill the process group itself.
+- **F6. Always set `max_tokens`, and use `ToolStrategy`.** OpenRouter pre-authorizes each request at the model's *maximum* output cost; with a small balance, strong models are refused outright until `max_tokens` is capped. `ToolStrategy` worked on every verifier candidate; `ProviderStrategy` didn't.
+- **F7. Credit is the binding constraint.** The account had ~$2.48 left at the start of these spikes (total $21, used $18.52). Phase 0's model spikes cost **$0.024** in total. One Sonnet showcase build (~$6.50) isn't possible on the current balance.
+- **F8. pnpm 12 blocks packages published in the last ~24h and ignores dependency build scripts by default.** The template pins `better-auth`/`auth` 1.7.29 (1.7.30 came out on 7 Dec) instead of adding policy exceptions, and allows only `esbuild`'s build script (needed by drizzle-kit). Node 26 no longer bundles corepack, so the image installs `pnpm@12.26.0` explicitly.
+
+## Model choices after Phase 0
+
+| Role | Dev | Showcase |
+|---|---|---|
+| Builder, intent, orchestrator, reviewer | `anthropic/claude-haiku-5.5` | `anthropic/claude-sonnet-5.5` |
+| Verifier (different family from the builder) | `deepseek/deepseek-v4-flash` | `openai/gpt-5.6-terra` (ToolStrategy; cheaper output than Gemini 3.1 Pro on the same task) |
+| Screenshot judge (vision) | `google/gemini-3.6-flash` | `google/gemini-3.6-flash` |
