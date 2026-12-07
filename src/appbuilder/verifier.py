@@ -891,7 +891,7 @@ def build_verifier_subagents(
 ) -> VerifierBundle:
     """Assemble `verifier_author` (pre-build) and `verifier` (post-build) subagents + `DoneGate`."""
     backend = _make_verifier_backend(project)
-    v_runner = runner or VerificationRunner(stack, ledger, workers=settings.playwright_workers)
+    v_runner = runner or VerificationRunner(stack, ledger, workers=settings.playwright_workers, hidden=not settings.off("hidden_variants"))
 
     # ---- 1. Pre-build check authoring subagent (`verifier_author`)
     author_model, author_role_mw = role_stack(

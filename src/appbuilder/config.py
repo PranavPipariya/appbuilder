@@ -55,6 +55,12 @@ class Settings(BaseModel):
     question_timeout_s: int | None = 60  # None = off; Plan mode never times out
     playwright_workers: int = 2
     explore_after_build: bool = True  # light exploring pass + advisory judge after a verified plan build
+    # Phase 11 ablations: turn a component off once to measure what it contributes (brief §9).
+    # behavior_test, same_family_judge, ledger_injection, hidden_variants, explorer, decision_report, same_family_verifier
+    ablate: list[str] = Field(default_factory=list)
+
+    def off(self, component: str) -> bool:
+        return component in self.ablate
     model_call_limit_per_run: int = 400
     tool_call_limit_per_run: int = 1500
 
@@ -70,7 +76,10 @@ class Settings(BaseModel):
         (HOME / "settings.json").write_text(self.model_dump_json(indent=2))
 
     def for_role(self, role: str) -> ModelSettings:
-        return self.models.get(role) or _default_models()[role]
+        ms = self.models.get(role) or _default_models()[role]
+        if self.off("same_family_verifier") and role in ("verifier", "explorer", "reviewer"):
+            return self.for_role("builder")
+        return ms
 
 
 class Profile(BaseModel):

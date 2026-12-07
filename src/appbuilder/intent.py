@@ -234,8 +234,9 @@ async def draft_intent(
     draft: IntentDraft = (await agent.ainvoke({"messages": [{"role": "user", "content": msg}]}))["structured_response"]
 
     judgments: dict[str, Judgment] = {}
-    if draft.candidates:
-        jmodel, jmw = role_stack("verifier", settings, tracer, model_override=judge_model)
+    if draft.candidates and not settings.off("behavior_test"):
+        judge_role = "intent" if settings.off("same_family_judge") else "verifier"
+        jmodel, jmw = role_stack(judge_role, settings, tracer, model_override=judge_model)
         judge = _structured(jmodel, jmw, Judgments, JUDGE_PROMPT)
         payload = {"request": request,
                    "decisions": [{"id": c.id, "answers": [{"answer": i, "criteria": o.implies} for i, o in enumerate(c.options)]} for c in draft.candidates]}

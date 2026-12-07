@@ -35,6 +35,24 @@ from .trace import Tracer
 HOLDOUT_DIR = Path.home() / "appbuilder-evals" / "holdout"
 
 
+def verify_holdout() -> str:
+    """The holdout is read once, at the final run, and only if it's the set that was hashed up front."""
+    import hashlib
+    recorded = (REPO_ROOT / "evals" / "HOLDOUT.sha256")
+    if not recorded.exists():
+        raise SystemExit("No evals/HOLDOUT.sha256 recorded: the holdout set isn't finalized yet.")
+    manifest = HOLDOUT_DIR / "MANIFEST.sha256"
+    lines = manifest.read_text().splitlines()
+    for line in lines:
+        digest, name = line.split(maxsplit=1)
+        if hashlib.sha256((HOLDOUT_DIR.parent / name.strip()).read_bytes()).hexdigest() != digest:
+            raise SystemExit(f"Holdout file changed since it was hashed: {name}")
+    combined = hashlib.sha256(manifest.read_bytes()).hexdigest()
+    if combined != recorded.read_text().split()[0]:
+        raise SystemExit("Holdout manifest doesn't match the recorded hash.")
+    return combined
+
+
 # ------------------------------------------------------------------ simulated user
 
 class SimAnswer(BaseModel):
@@ -204,7 +222,9 @@ def summarize(results: list[CaseResult]) -> dict:
 
 async def main_async(args) -> int:
     settings = Settings.load()
+    settings.ablate = [a for a in (args.ablate or "").split(",") if a]
     if args.set == "holdout":
+        verify_holdout()  # read nothing until the recorded hash matches
         src = HOLDOUT_DIR
     else:
         src = REPO_ROOT / "evals" / args.set
@@ -229,8 +249,9 @@ async def main_async(args) -> int:
     models = {r: settings.for_role(r).model for r in ("intent", "verifier")}
     out_dir = REPO_ROOT / "evals" / "results"
     out_dir.mkdir(parents=True, exist_ok=True)
-    out = out_dir / f"intent-{args.set}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
-    out.write_text(json.dumps({"set": args.set, "models": models, "profile": args.profile, "summary": summary,
+    tag = f"-ablate-{'+'.join(settings.ablate)}" if settings.ablate else ""
+    out = out_dir / f"intent-{args.set}{tag}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
+    out.write_text(json.dumps({"set": args.set, "models": models, "profile": args.profile, "ablate": settings.ablate, "summary": summary,
                                "cases": [asdict(r) for r in results]}, indent=2))
     print(json.dumps({"models": models, **summary}, indent=2))
     print(f"written: {out.relative_to(REPO_ROOT)}")
@@ -244,6 +265,7 @@ def main() -> int:
     ap.add_argument("--limit", type=int)
     ap.add_argument("--concurrency", type=int, default=3)
     ap.add_argument("--profile", default="developer", choices=["developer", "product"])
+    ap.add_argument("--ablate", help="comma-separated components to turn off: behavior_test, same_family_judge")
     return asyncio.run(main_async(ap.parse_args()))
 
 

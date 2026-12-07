@@ -379,7 +379,7 @@ class Session:
         if approved:
             await self.run_turn(f"The plan is approved (ledger v{self.ledger.version}). Build it: author the checks first, "
                                 "then build, then verify until the gate passes.", plan_build=True)
-            if self.latest_verdict is not None and self.latest_verdict.overall == "pass" and self.settings.explore_after_build:
+            if self.latest_verdict is not None and self.latest_verdict.overall == "pass" and self.settings.explore_after_build and not self.settings.off("explorer"):
                 await self.post_verify(explore_probes=3, judge=True)
 
     # ---- one turn
@@ -469,7 +469,7 @@ class Session:
                     try:
                         self.activity = "reviewing the turn"
                         expansions = self.scope_guard.scope.expansions if self.scope_guard.scope else []
-                        outcome = await review_turn(self.project, self.ledger, request=request, base=base, turn=turn,
+                        outcome = None if self.settings.off("decision_report") else await review_turn(self.project, self.ledger, request=request, base=base, turn=turn,
                                                     settings=self.settings, tracer=self.tracer, expansions=expansions)
                         if outcome is not None:
                             self.console.print(render_report(json.loads(outcome.path.read_text()), top=3))

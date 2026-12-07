@@ -212,7 +212,7 @@ async def build_orchestrator(
         *service_tools(supervisor),
         *ledger_tools(ledger, "orchestrator", allow=("view",)),
     ]
-    orch_mw: list[AgentMiddleware] = [steering, ledger_inj]
+    orch_mw: list[AgentMiddleware] = [steering, *([] if settings.off("ledger_injection") else [ledger_inj])]
     if done_gate_enabled:
         orch_mw.append(verifier_bundle.done_gate)
     if escalation is not None:

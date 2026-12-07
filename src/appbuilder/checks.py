@@ -814,7 +814,8 @@ def parse_playwright_report(
 class VerificationRunner:
     """Executes the full deterministic verification pipeline against a project's Docker stack."""
 
-    def __init__(self, stack: Stack, ledger: Ledger, *, workers: int = 2) -> None:
+    def __init__(self, stack: Stack, ledger: Ledger, *, workers: int = 2, hidden: bool = True) -> None:
+        self.hidden = hidden
         self.stack = stack
         self.project = stack.project
         self.ledger = ledger
@@ -1114,7 +1115,8 @@ class VerificationRunner:
         hidden_ok = True
         if boot.healthy:
             checks, regression_ok = self._run_playwright_suite(verify_dir, f"{ev_virtual}/playwright")
-            hidden_checks, hidden_ok = self._run_hidden_suite(run_id)
+            if self.hidden:
+                hidden_checks, hidden_ok = self._run_hidden_suite(run_id)
 
         # Capture server logs for post-mortem diagnosis (TeleGen §6.2)
         (verify_dir / "web.log").write_text(REDACTOR.text(self.stack.logs("web", 300)))

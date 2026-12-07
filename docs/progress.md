@@ -77,3 +77,9 @@ One entry per phase: what shipped, the decision and the number for the daily dis
 - **Shipped:** `appbuilder import <path> [name]`: compatibility check (Next.js App Router + TypeScript supported; Prisma/older Next partial with reasons; Pages Router or non-Next refused), a safe copy (no `node_modules`, `.next`, `.env`, or the original `.git`; the original repo is untouched; the harness starts its own history), the repo's own install/dev/migrate command, inferred conventions → `inferred` ledger entries + project memory + an app summary for the explorer, and a **behavior baseline before any change**: the explorer runs in baseline mode and every probe that passes twice becomes a `BL-NN` regression check frozen into the hash manifest.
 - **Tests:** 4 unit tests (compatibility levels, safe copy, baseline keeps only twice-passing probes, conventions).
 - **Spend:** $0.
+
+## Phase 11 — experiment tooling (7 Dec 2026; runs pending a cost go-ahead)
+
+- **Shipped:** `Settings.ablate` switches to turn each component off once: `behavior_test` (ask every candidate), `same_family_judge` (behavior test on the intent model's family), `ledger_injection`, `hidden_variants`, `explorer`, `decision_report`, `same_family_verifier` (verifier/explorer/reviewer on the builder's model). `python -m appbuilder.evals_intent --ablate <list>` labels results with the switches. The final holdout run refuses to read anything unless every holdout file matches its manifest and the manifest matches `evals/HOLDOUT.sha256`, recorded when the holdout session finishes.
+- **Tests:** 3 unit tests (verifier family switch, behavior test off asks every candidate and never calls the judge, holdout gate rejects a missing record and an edited file).
+- **Spend:** $0.

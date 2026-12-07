@@ -203,7 +203,7 @@ def build_builder_subagent(
             add_cache_control=False,
         ),
         steering,
-        ledger_inj,
+        *([] if settings.off("ledger_injection") else [ledger_inj]),
         *([scope_guard] if scope_guard is not None else []),
         *role_mw,
         loop_guard,
