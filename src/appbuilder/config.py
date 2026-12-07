@@ -54,6 +54,7 @@ class Settings(BaseModel):
     budget_cap_usd: float = 2.0
     question_timeout_s: int | None = 60  # None = off; Plan mode never times out
     playwright_workers: int = 2
+    explore_after_build: bool = True  # light exploring pass + advisory judge after a verified plan build
     model_call_limit_per_run: int = 400
     tool_call_limit_per_run: int = 1500
 

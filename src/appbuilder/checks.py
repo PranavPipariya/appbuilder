@@ -79,6 +79,25 @@ class CheckResult(BaseModel):
     title: str = ""
     symptom: str | None = None
     evidence_path: str | None = None
+    hidden: bool = False
+
+
+HIDDEN_SUFFIX = re.compile(r"-h\d+$")
+
+
+def hidden_base(check_id: str) -> str:
+    """AC-01a-h1 → AC-01a (the visible check a hidden variant shadows)."""
+    return HIDDEN_SUFFIX.sub("", check_id)
+
+
+def symptom_only(c: "CheckResult", ledger_map: dict[str, str]) -> "CheckResult":
+    """Hidden failures reach the builder as a symptom only: no script, no data, no evidence (brief §6.3)."""
+    base = hidden_base(c.id)
+    msg = None
+    if c.status != "pass":
+        msg = f"hidden variant of {base} failed: {c.title or 'same behavior with different data'}"
+    return c.model_copy(update={"hidden": True, "symptom": msg, "evidence_path": None,
+                                "ledger_id": c.ledger_id or ledger_map.get(base)})
 
 
 class LayerResult(BaseModel):
@@ -113,6 +132,8 @@ class RunReport(BaseModel):
     failed_requests: list[str] = Field(default_factory=list)
     url_secret_leaks: list[str] = Field(default_factory=list)
     checks: list[CheckResult] = Field(default_factory=list)
+    hidden_checks: list[CheckResult] = Field(default_factory=list)
+    hidden_ok: bool = True
     regression_ok: bool = False
     missing_ledger_checks: list[str] = Field(default_factory=list)
     stub_scan_ok: bool = True
@@ -129,6 +150,7 @@ class RunReport(BaseModel):
             and self.static_ok
             and self.boot_ok
             and self.regression_ok
+            and self.hidden_ok
             and not self.missing_ledger_checks
             and self.stub_scan_ok
             and self.potemkin_ok
@@ -165,6 +187,12 @@ class RunReport(BaseModel):
             sym = f" — {c.symptom}" if c.symptom else ""
             ev = f" ({c.evidence_path})" if c.evidence_path else ""
             lines.append(f"  {mark} {c.id}{led} ({c.kind}) {c.title}{sym}{ev}")
+        if self.hidden_checks:
+            hp = sum(1 for c in self.hidden_checks if c.status == "pass")
+            lines.append(f"hidden_ok: {self.hidden_ok} (hidden variants {hp}/{len(self.hidden_checks)}; symptoms only)")
+            for c in self.hidden_checks:
+                if c.status != "pass":
+                    lines.append(f"  ✗ {c.symptom}")
         if self.missing_ledger_checks:
             lines.append(f"missing_ledger_checks: {', '.join(self.missing_ledger_checks)}")
         lines.append(f"stub_scan_ok: {self.stub_scan_ok} ({len(self.stub_findings)} findings)")
@@ -1005,6 +1033,34 @@ class VerificationRunner:
         regression_ok = p.returncode == 0 and bool(checks) and all(c.status == "pass" for c in checks)
         return checks, regression_ok
 
+    def _run_hidden_suite(self, run_id: str) -> tuple[list[CheckResult], bool]:
+        """Hidden variants run in their own pass; raw results stay under .harness/hidden/runs/,
+        which only the verifier can read. Returned results carry symptoms only."""
+        hid_dir = self.project.harness / "hidden"
+        specs = list_spec_files(hid_dir)
+        if not specs:
+            return [], True
+        runner_c = self.stack.container("runner")
+        _run(["docker", "exec", runner_c, "sh", "-c", "rm -rf /runner/checks /runner/results && mkdir -p /runner/checks /runner/results"], check=True, timeout=30)
+        for spec in specs:
+            _run(["docker", "cp", str(spec), f"{runner_c}:/runner/checks/{spec.name}"], check=True, timeout=30)
+        p = _run(["docker", "exec", "-w", "/runner", "-e", f"PW_WORKERS={self.workers}", runner_c, "npx", "playwright", "test"],
+                 check=False, timeout=480)
+        out_dir = hid_dir / "runs" / run_id
+        if out_dir.exists():
+            shutil.rmtree(out_dir)
+        out_dir.mkdir(parents=True)
+        (out_dir / "playwright-stdout.log").write_text(REDACTOR.text(p.stdout + p.stderr))
+        _run(["docker", "cp", f"{runner_c}:/runner/results/.", str(out_dir)], check=False, timeout=60)
+        report_path = out_dir / "report.json"
+        if not report_path.is_file():
+            return [CheckResult(id="HIDDEN", status="error", kind="unknown", title="hidden variant runner", hidden=True,
+                                symptom="hidden variants could not run (see verifier-only logs)")], False
+        cmap, _ = _ledger_map(self.ledger)
+        raw = parse_playwright_report(json.loads(report_path.read_text()), self.ledger, evidence_virtual_prefix="/hidden")
+        checks = [symptom_only(c, cmap) for c in raw]
+        return checks, bool(checks) and all(c.status == "pass" for c in checks)
+
     # -- full pipeline
     def run(self, run_id: str) -> RunReport:
         """Execute every verification layer and persist full artifacts to `.harness/runs/<run>/verify/`."""
@@ -1054,8 +1110,11 @@ class VerificationRunner:
         # 4. End-to-end + Data round-trip + Negative + Full Regression Playwright suite
         checks: list[CheckResult] = []
         regression_ok = False
+        hidden_checks: list[CheckResult] = []
+        hidden_ok = True
         if boot.healthy:
             checks, regression_ok = self._run_playwright_suite(verify_dir, f"{ev_virtual}/playwright")
+            hidden_checks, hidden_ok = self._run_hidden_suite(run_id)
 
         # Capture server logs for post-mortem diagnosis (TeleGen §6.2)
         (verify_dir / "web.log").write_text(REDACTOR.text(self.stack.logs("web", 300)))
@@ -1091,6 +1150,8 @@ class VerificationRunner:
             failed_requests=failed_requests,
             url_secret_leaks=url_secret_leaks,
             checks=checks,
+            hidden_checks=hidden_checks,
+            hidden_ok=hidden_ok,
             regression_ok=regression_ok,
             missing_ledger_checks=sorted(missing_cov),
             stub_scan_ok=stub_scan_ok,

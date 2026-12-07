@@ -146,6 +146,7 @@ async def build_orchestrator(
     post_edit_enabled: bool = True,
     approve=None,
     scope_guard=None,
+    escalation=None,
 ):
     project.ensure_memory()
     model, mw = role_stack(
@@ -214,6 +215,8 @@ async def build_orchestrator(
     orch_mw: list[AgentMiddleware] = [steering, ledger_inj]
     if done_gate_enabled:
         orch_mw.append(verifier_bundle.done_gate)
+    if escalation is not None:
+        orch_mw.append(escalation)
     orch_mw.extend(mw)
     return create_deep_agent(
         model=model,

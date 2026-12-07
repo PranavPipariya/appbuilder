@@ -2,7 +2,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { getSession, requireUserId } from "@/lib/session";
-import { createNote, listNotes } from "@/server/notes";
+import { createNote, listNotes, NoteInput } from "@/server/notes";
 import { SignOutButton } from "./sign-out-button";
 
 // TEMPLATE EXAMPLE — scaffolding only. Remove or replace unless the ledger asks for notes.
@@ -10,7 +10,10 @@ import { SignOutButton } from "./sign-out-button";
 async function addNote(formData: FormData) {
   "use server";
   const userId = await requireUserId();
-  await createNote(userId, { body: formData.get("body") });
+  // Pattern to keep: validate with safeParse; bad input must never throw into a 500 page.
+  const parsed = NoteInput.safeParse({ body: formData.get("body") });
+  if (!parsed.success) return;
+  await createNote(userId, parsed.data);
   revalidatePath("/notes");
 }
 

@@ -70,3 +70,14 @@ test("read-only role cannot write", async () => {
     /permission denied/,
   );
 });
+
+test("whitespace-only input is handled without a server error (found by the explorer)", async ({ page }) => {
+  await signUp(page, { email: `c-${run}@example.test`, password: "password-c-123" });
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.getByTestId("note-input").fill("   ");
+  await page.getByTestId("note-submit").click();
+  await expect(page.getByTestId("notes-empty")).toBeVisible();
+  await expect(page.getByText("This page couldn")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

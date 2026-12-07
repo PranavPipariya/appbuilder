@@ -74,6 +74,8 @@ under `/app/`.
      values, and seed users exactly.
    - Put clear accessible roles/labels AND `data-testid` attributes on interactive elements
      (forms, inputs, buttons, links, lists, empty states).
+   - Validate every form and API input with zod `safeParse` and handle failure (show an error or
+     ignore it); bad input — empty, whitespace-only, too long — must NEVER throw into a 500 page.
    - Forms MUST use `method="post"` (or Next.js Server Actions). Never use native GET forms for
      mutations or auth, and NEVER put credentials, passwords, or secrets in URLs.
    - Respect Next.js 16 Cache Components: wrap dynamic Server Components that read headers,

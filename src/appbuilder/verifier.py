@@ -265,6 +265,11 @@ def evaluate_gate(project: Project, ledger: Ledger) -> GateResult:
         failures.append(
             f"Condition 2 (Ledger coverage): ledger entries without a passing visible check: {', '.join(unverified_entries)}."
         )
+    hidden_failed = sorted({c.ledger_id or c.id for c in (report.hidden_checks if report is not None and report.workspace_hash == cur_ws else [])
+                            if c.status != "pass"})
+    if hidden_failed:
+        failures.append(f"Condition 2 (Hidden variants): hidden variants failing for {', '.join(hidden_failed)} "
+                        "(symptoms in the run report; the same behavior must hold for other data).")
     if verdict is not None and verdict.missing_ledger_checks:
         failures.append(f"Condition 2 (Ledger coverage): Verdict reported missing_ledger_checks={verdict.missing_ledger_checks}.")
 
@@ -394,7 +399,14 @@ any application code is built.
    - After signing up, wait for the auth redirect to complete (`await page.waitForURL((u) => !u.pathname.includes("/sign-up"))`)
      and navigate to the feature route if needed (unless the contract specifies an exact post-auth redirect URL).
    - Use `test.describe.configure({ mode: "serial" })` when tests in one file build on earlier records.
-5. **HOW TO FINISH (MANDATORY):** After writing `/acceptance/app.spec.ts`, calling `ledger_link_check` for each
+5. **Hidden variants (§6.3):** also write `/hidden/variants.spec.ts` with ONE variant for each behavioral or
+   state check, testing the SAME behavior with DIFFERENT data: titles with apostrophes/quotes/unicode/emoji,
+   very long or boundary values, a different ordering, a second record. Title each test with the visible
+   check's ID plus `-h1` and a plain description of the variant WITHOUT literal values, e.g.
+   `test("[AC-01a-h1] a habit whose name contains an apostrophe persists after reload", ...)`.
+   Do NOT link hidden IDs with `ledger_link_check` (they are matched to their visible check automatically).
+   The builder never sees these files or their data — only a one-line symptom if one fails.
+6. **HOW TO FINISH (MANDATORY):** After writing `/acceptance/app.spec.ts`, calling `ledger_link_check` for each
    check, and calling `freeze_check_hashes()` ONCE, **IMMEDIATELY call the `AuthoringResult` tool** with your
    `spec_files`, `checks`, and `summary`. Calling the `AuthoringResult` tool is the ONLY way to complete this task;
    do NOT call `ledger_view`, `ls`, or `read_file` again after freezing hashes.

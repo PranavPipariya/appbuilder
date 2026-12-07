@@ -32,6 +32,8 @@ from .orchestrator import SteeringQueue, build_orchestrator
 from .plancard import TerminalAnswerer
 from .review import latest_report, render_report, revert_change, review_turn
 from .scope import Scope, ScopeGuard, resolve_edit
+from .escalate import Escalation
+from .explorer import explore, judge_screens
 from .redact import REDACTOR
 from .stack import Stack, StackError
 from .supervise import Supervisor
@@ -61,6 +63,7 @@ HELP = [
     ("/settings", "show settings; `/settings cap 3`, `/settings timeout 30|off`, `/settings model <role> <id>`"),
     ("/plan <request>", "plan a new feature with a plan card; /plan alone shows the approved plan"),
     ("/decisions", "full decision report for the last turn; /revert N reverts unrequested change N"),
+    ("/explore /judge", "exploring verifier (finds unlisted bugs) · advisory screenshot judge"),
     ("/deploy", "preview → approval → production (Phase 8)"),
     ("/quit", "leave; the project and its history are kept (`appbuilder resume <name>`)"),
 ]
@@ -117,6 +120,7 @@ class Session:
         self._last_subagent_role: str = "subagent"
         self._history: list[str] = []
         self.scope_guard = ScopeGuard()
+        self.escalation = Escalation(project, self.ledger)
         self.tracer.on_event(self._on_trace)
         kb = KeyBindings()
 
@@ -216,6 +220,7 @@ class Session:
                     on_verdict=self._on_verdict,
                     on_done_gate=self._set_done_gate,
                     scope_guard=self.scope_guard,
+                    escalation=self.escalation,
                 )
                 await self._show_resume_state()
                 with patch_stdout(raw=True):
@@ -265,6 +270,38 @@ class Session:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
         self.console.print(f"[dim]Saved. Resume with: appbuilder resume {self.project.slug}[/]")
+
+    # ---- exploration and the advisory judge
+    async def post_verify(self, *, explore_probes: int = 3, judge: bool = True) -> None:
+        """After a verified build: a bounded exploring pass and the advisory screenshot judge."""
+        try:
+            if explore_probes:
+                self.activity = "exploring"
+                ex = await explore(self.project, self.stack, self.ledger, settings=self.settings, tracer=self.tracer, max_probes=explore_probes)
+                flaky = sum(1 for p in ex.probes if p["flaky"])
+                head = f"explorer · {len(ex.probes)} probes · {len(ex.findings)} reproduced finding(s)" + (f" · {flaky} flaky, dropped" if flaky else "")
+                t = Table(show_header=False, box=None, padding=(0, 1))
+                for f in ex.findings:
+                    tag = {"bug": "[red]bug[/]", "drift": "[yellow]drift[/]", "unclear": "[dim]unclear[/]"}[f.kind]
+                    t.add_row(tag, f"{E(f.title)} [dim]— expected {E(f.expected)}; saw {E(f.observed)}[/]")
+                self.console.print(Panel(t if t.row_count else "[dim]Nothing reproducible found.[/]", title=head, title_align="left", border_style=ACCENT))
+                if ex.regression_specs:
+                    self.console.print(Text.from_markup(f"[dim]  {len(ex.regression_specs)} reproduced bug(s) added to the regression suite; the next build turn must fix them[/]"))
+                if ex.proposed_ids:
+                    self.console.print(Text.from_markup(f"[dim]  unclear behavior proposed as ledger entries {', '.join(ex.proposed_ids)} (/intent)[/]"))
+            if judge:
+                self.activity = "screenshot judge"
+                j = await judge_screens(self.project, self.stack, self.ledger, settings=self.settings, tracer=self.tracer)
+                warns = j.warnings()
+                body = "\n".join(f"⚠ {E(w)}" for w in warns[:8]) or "[dim]No layout warnings.[/]"
+                self.console.print(Panel(body, title=f"visual (advisory, uncalibrated) · {len(j.results)} screenshots · {len(warns)} warning(s)",
+                                         title_align="left", border_style="dim"))
+        except asyncio.CancelledError:
+            self.console.print("[yellow]■ interrupted[/]")
+        except Exception as e:
+            self.console.print(f"[dim]post-verification pass failed: {type(e).__name__}: {E(str(e)[:200])}[/]")
+        finally:
+            self.activity = "idle"
 
     # ---- plan mode
     def provide_app_secret(self, name: str, value: str) -> None:
@@ -318,6 +355,8 @@ class Session:
         if approved:
             await self.run_turn(f"The plan is approved (ledger v{self.ledger.version}). Build it: author the checks first, "
                                 "then build, then verify until the gate passes.", plan_build=True)
+            if self.latest_verdict is not None and self.latest_verdict.overall == "pass" and self.settings.explore_after_build:
+                await self.post_verify(explore_probes=3, judge=True)
 
     # ---- one turn
     async def _scope_edit(self, text: str) -> tuple[str, bool]:
@@ -355,6 +394,7 @@ class Session:
         self._pending_subagents.clear()
         self._turn_verdicts.clear()
         self.scope_guard.declare(None)
+        self.escalation.reset()
         base = await asyncio.to_thread(self.project.head)
         request = text
         if not plan_build and self.ledger.by_status("approved", "done"):
@@ -490,6 +530,20 @@ class Session:
                     resume[intr.id] = {"raise_to": float(ans.strip().lstrip("$"))}
                 except ValueError:
                     resume[intr.id] = {"stop": True}
+            elif itype == "escalation":
+                lines = [f"[bold]{E(str(value.get('message', '')))}[/]"]
+                if value.get("statement"):
+                    lines.append(f"The spec says ({value.get('ledger_id')}): {E(str(value['statement']))}")
+                if value.get("symptom"):
+                    lines.append(f"What keeps happening: {E(str(value['symptom']))}")
+                self.console.print(Panel("\n".join(lines), title=f"needs your call · {value.get('reason')}", title_align="left", border_style="yellow"))
+                ans = (await self.ask("c: <the requirement as it should be> · d to defer it · k to keep trying")).strip()
+                if ans.lower().startswith("c:") and len(ans) > 3:
+                    resume[intr.id] = {"action": "change", "statement": ans[2:].strip()}
+                elif ans.lower() in ("d", "defer"):
+                    resume[intr.id] = {"action": "defer"}
+                else:
+                    resume[intr.id] = {"action": "keep"}
             elif itype == "command_approval":
                 cmd = REDACTOR.text(str(value.get("command", "")))
                 reason = str(value.get("reason", ""))
@@ -551,6 +605,11 @@ class Session:
                     self.console.print(Panel(
                         f"[bold]{c.get('goal', '')}[/]\npages: {', '.join(r['path'] for r in c.get('routes', []))}\n"
                         f"ledger: {self.ledger.summary()} (use /intent for every entry)", title="approved plan", border_style=ACCENT))
+        elif cmd in ("/explore", "/judge"):
+            if self.task and not self.task.done():
+                self.console.print("[dim]Wait for the current run to finish (or press Esc).[/]")
+            else:
+                self.task = asyncio.create_task(self.post_verify(explore_probes=5 if cmd == "/explore" else 0, judge=cmd == "/judge"))
         elif cmd == "/decisions":
             data = latest_report(self.project)
             self.console.print(render_report(data, top=None) if data else "[dim]No decision report yet.[/]")
