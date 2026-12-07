@@ -1,0 +1,121 @@
+{
+  "set": "optimisation",
+  "models": {
+    "intent": "deepseek/deepseek-v4-flash",
+    "verifier": "anthropic/claude-haiku-5.5"
+  },
+  "profile": "developer",
+  "summary": {
+    "cases": 1,
+    "errors": 0,
+    "question_recall": 0.667,
+    "visible_coverage": 1.0,
+    "question_precision": 0.4,
+    "fp_question_rate_specified": null,
+    "questions_on_specified": 0,
+    "avg_questions_per_case": 5.0,
+    "usd_total": 0.0027,
+    "usd_per_case": 0.0027
+  },
+  "cases": [
+    {
+      "id": "opt-01",
+      "kind": "vague",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 5,
+      "asked_matching": 2,
+      "labels_asked": 2,
+      "labels_assumed": 1,
+      "labels_missed": [],
+      "unlabelled_questions": [
+        "Q1: How many teams does the app support, and how are they created?",
+        "Q2: Who can create habits, and are habits personal or shared?",
+        "Q4: How often can a habit be tracked, and does it have a schedule?"
+      ],
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Team structure",
+          "question": "How many teams does the app support, and how are they created?",
+          "reversibility": "irreversible",
+          "judged": "The request says 'for my team' but does not say how many teams exist or how membership works. Single shared team, invite-based multi-team, and approval-based public teams give different sign-up, membership, and access flows, so the builder must pick one."
+        },
+        {
+          "id": "Q2",
+          "topic": "Habit creation permissions",
+          "question": "Who can create habits, and are habits personal or shared?",
+          "reversibility": "reversible",
+          "judged": "Who may create habits and who can see them is core to the access model. Admin-only, personal, shared-by-anyone, and mixed options differ in which create/edit/view actions succeed for which users."
+        },
+        {
+          "id": "Q3",
+          "topic": "Progress visibility",
+          "question": "Who can see each team member's habit completion data?",
+          "reversibility": "reversible",
+          "judged": "Visibility of other members' completion data is an access rule. Full roster visibility, own-data-only with aggregates, and admin-sees-all produce different results when one member requests another's completions."
+        },
+        {
+          "id": "Q4",
+          "topic": "Tracking frequency and schedule",
+          "question": "How often can a habit be tracked, and does it have a schedule?",
+          "reversibility": "reversible",
+          "judged": "The tracking unit (once per day, schedule-based frequency, or counted target) changes what a user can mark and what the dashboard shows. A test of marking a weekly habit or incrementing a count behaves differently across answers."
+        },
+        {
+          "id": "Q6",
+          "topic": "Team joining flow",
+          "question": "How do new members join the team?",
+          "reversibility": "reversible",
+          "judged": "The request does not say how people join the team. Open sign-up, invite-only, and approval-gated joining let or block a new user from reaching team data in different ways, so the builder must choose one."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Team structure",
+          "mode": "option",
+          "option": 2,
+          "text": null,
+          "fact_used": "team setup"
+        },
+        {
+          "q": "Q2",
+          "topic": "Habit creation permissions",
+          "mode": "option",
+          "option": 2,
+          "text": null,
+          "fact_used": "editing"
+        },
+        {
+          "q": "Q3",
+          "topic": "Progress visibility",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "visibility"
+        },
+        {
+          "q": "Q4",
+          "topic": "Tracking frequency and schedule",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q6",
+          "topic": "Team joining flow",
+          "mode": "option",
+          "option": 2,
+          "text": null,
+          "fact_used": "team setup"
+        }
+      ],
+      "ledger_entries": 30,
+      "seconds": 88.2,
+      "usd": 0.0027,
+      "error": null
+    }
+  ]
+}

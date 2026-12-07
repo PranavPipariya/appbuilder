@@ -1,0 +1,956 @@
+{
+  "set": "optimisation",
+  "models": {
+    "intent": "deepseek/deepseek-v4-flash",
+    "verifier": "anthropic/claude-haiku-5.5"
+  },
+  "profile": "developer",
+  "summary": {
+    "cases": 12,
+    "errors": 0,
+    "question_recall": 0.318,
+    "visible_coverage": 0.545,
+    "question_precision": 0.269,
+    "fp_question_rate_specified": 1.0,
+    "questions_on_specified": 6,
+    "avg_questions_per_case": 3.5,
+    "usd_total": 0.0326,
+    "usd_per_case": 0.0027
+  },
+  "cases": [
+    {
+      "id": "opt-01",
+      "kind": "vague",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 7,
+      "asked_matching": 2,
+      "labels_asked": 2,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D3"
+      ],
+      "unlabelled_questions": [
+        "Q1: How are teams created and organized? Is this a single-team app or can users create multiple teams?",
+        "Q2: Who can create habits and who are they for? Can anyone create a habit for the whole team, or are habits personal?",
+        "Q4: How often can a habit be tracked? Daily only, or configurable schedules?",
+        "Q6: How does a member mark a habit as done? Simple checkbox or more detailed?",
+        "Q7: What roles exist within a team and what can each role do?"
+      ],
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Team structure",
+          "question": "How are teams created and organized? Is this a single-team app or can users create multiple teams?",
+          "reversibility": "irreversible",
+          "judged": "'For my team' implies a team scope, but the answers differ on how teams are formed and who belongs: multi-team with invites (0), single team created at first signup (1), or per-user private habits with optional collaborators (2). Those change who can see what and how membership works, so the builder must settle it."
+        },
+        {
+          "id": "Q2",
+          "topic": "Habit ownership and creation",
+          "question": "Who can create habits and who are they for? Can anyone create a habit for the whole team, or are habits personal?",
+          "reversibility": "reversible",
+          "judged": "Whether habits are shared to all members, private per member, or mixed determines who can see habit data and who can create team habits. Materially different access rules; the request does not settle it."
+        },
+        {
+          "id": "Q3",
+          "topic": "Visibility and privacy",
+          "question": "Who can see each member's habit completion data?",
+          "reversibility": "reversible",
+          "judged": "Visibility of other members' completion data differs: full visibility to all members, admin-only full visibility with aggregates for others, or opt-in sharing. These change who can see what data, so it is material and unsettled by the request."
+        },
+        {
+          "id": "Q4",
+          "topic": "Habit frequency and scheduling",
+          "question": "How often can a habit be tracked? Daily only, or configurable schedules?",
+          "reversibility": "reversible",
+          "judged": "Logging semantics differ: one check per day with overwrite, weekly or custom-day cadence, or counted targets with timestamps. A test such as logging twice on the same day yields different stored records and business rules. The request does not specify frequency or counting."
+        },
+        {
+          "id": "Q5",
+          "topic": "Team joining mechanism",
+          "question": "How do new members join the team?",
+          "reversibility": "reversible",
+          "judged": "Joining mechanism differs: shareable invite link, email invitation, or pre-added pending members. Expiry, pending status, and who can join via which path produce different flows and data states. The request does not say how members join."
+        },
+        {
+          "id": "Q6",
+          "topic": "Tracking method",
+          "question": "How does a member mark a habit as done? Simple checkbox or more detailed?",
+          "reversibility": "reversible",
+          "judged": "Logging content differs: binary check-off, optional notes stored with logs, or typed measurable values (count, minutes, rating) with charts. These change what data is stored and what the user enters. The request does not specify the habit kind."
+        },
+        {
+          "id": "Q7",
+          "topic": "Team roles and permissions",
+          "question": "What roles exist within a team and what can each role do?",
+          "reversibility": "reversible",
+          "judged": "Permission model differs: admin-only management, an editor role, or any member able to edit team settings and remove members. These are direct access-control rules that tests would distinguish. The request does not define roles."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Team structure",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "team setup"
+        },
+        {
+          "q": "Q2",
+          "topic": "Habit ownership and creation",
+          "mode": "option",
+          "option": 2,
+          "text": null,
+          "fact_used": "editing"
+        },
+        {
+          "q": "Q3",
+          "topic": "Visibility and privacy",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "visibility"
+        },
+        {
+          "q": "Q4",
+          "topic": "Habit frequency and scheduling",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q5",
+          "topic": "Team joining mechanism",
+          "mode": "option",
+          "option": 2,
+          "text": null,
+          "fact_used": "team setup"
+        },
+        {
+          "q": "Q6",
+          "topic": "Tracking method",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": "editing"
+        },
+        {
+          "q": "Q7",
+          "topic": "Team roles and permissions",
+          "mode": "option",
+          "option": 3,
+          "text": null,
+          "fact_used": "editing"
+        }
+      ],
+      "ledger_entries": 28,
+      "seconds": 108.6,
+      "usd": 0.00308,
+      "error": null
+    },
+    {
+      "id": "opt-02",
+      "kind": "specified",
+      "fully_specified": true,
+      "labels": 0,
+      "asked": 1,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [],
+      "unlabelled_questions": [
+        "Q4: How should the status filter work?"
+      ],
+      "questions": [
+        {
+          "id": "Q4",
+          "topic": "Filter behavior",
+          "question": "How should the status filter work?",
+          "reversibility": "reversible",
+          "judged": "The request says to filter by status, which does not say whether one or several statuses can be selected at once. Single-select and multi-select filtering produce different visible behaviour: with multi-select, a user can see two statuses together and can deselect everything to show an empty state. A test such as selecting Reading and Finished at once passes for one answer and fails for the other."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q4",
+          "topic": "Filter behavior",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 22,
+      "seconds": 38.3,
+      "usd": 0.0021,
+      "error": null
+    },
+    {
+      "id": "opt-03",
+      "kind": "reference",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 6,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 1,
+      "labels_missed": [
+        "D1"
+      ],
+      "unlabelled_questions": [
+        "Q1: How do users join a band?",
+        "Q5: Can all members do everything, or are there roles?",
+        "Q2: What fields and statuses does a song card have?",
+        "Q3: What details does a gig entry include?",
+        "Q6: What are the default columns/stages for songs?"
+      ],
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Band membership & account creation",
+          "question": "How do users join a band?",
+          "reversibility": "irreversible",
+          "judged": "Determines who can get into a band and how membership is granted (invite code, join request with approval, or admin-created accounts). Access control differs materially. The request says 'my band' but not how members join, so it must be settled."
+        },
+        {
+          "id": "Q5",
+          "topic": "Roles & permissions",
+          "question": "Can all members do everything, or are there roles?",
+          "reversibility": "irreversible",
+          "judged": "Determines who can edit or delete what: open editing for all members, admin-only deletes with member removal, or predefined roles with restricted views. Access rules differ materially and the request does not specify them."
+        },
+        {
+          "id": "Q2",
+          "topic": "Data model: songs",
+          "question": "What fields and statuses does a song card have?",
+          "reversibility": "reversible",
+          "judged": "Defines what a song record holds (status/notes/assignee vs. musical data like key, tempo, audio vs. checklists, comments, due dates). These are different data kept and different fields users can see and edit. The request only names 'songs we're working on', so the data shape is not fixed."
+        },
+        {
+          "id": "Q3",
+          "topic": "Gig management",
+          "question": "What details does a gig entry include?",
+          "reversibility": "reversible",
+          "judged": "Changes the data kept per gig (venue/date only vs. call time, setlist linked to songs, pay, contact, status) and what users can see. Calendar export/sync is an optional integration; the answer that merely adds it is not in scope, but the gig detail data is needed for 'gigs'. Settled as a scope question on data, not on integrations."
+        },
+        {
+          "id": "Q4",
+          "topic": "Gear tracking model",
+          "question": "How is 'who's bringing what' structured?",
+          "reversibility": "reversible",
+          "judged": "'Who's bringing what' is named in the request, but the answer determines whether gear is per-gig assignments, a shared master inventory linked to gigs, or a collaborative free-text list. Each gives different data and different per-item ownership/assignment behavior."
+        },
+        {
+          "id": "Q6",
+          "topic": "Song board columns",
+          "question": "What are the default columns/stages for songs?",
+          "reversibility": "reversible",
+          "judged": "Changes the board's column set and business rules (fixed three columns, four columns including Performed with a link to gigs, or admin-customizable columns). The request says 'like trello' but not the stages, so the states and their behavior must be set."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Band membership & account creation",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q5",
+          "topic": "Roles & permissions",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "who uses it"
+        },
+        {
+          "q": "Q2",
+          "topic": "Data model: songs",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": "card layout details"
+        },
+        {
+          "q": "Q3",
+          "topic": "Gig management",
+          "mode": "free",
+          "option": null,
+          "text": "date and venue",
+          "fact_used": "core features"
+        },
+        {
+          "q": "Q4",
+          "topic": "Gear tracking model",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "core features"
+        },
+        {
+          "q": "Q6",
+          "topic": "Song board columns",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "core features"
+        }
+      ],
+      "ledger_entries": 35,
+      "seconds": 131.3,
+      "usd": 0.00552,
+      "error": null
+    },
+    {
+      "id": "opt-04",
+      "kind": "edit_sequence",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 4,
+      "asked_matching": 2,
+      "labels_asked": 2,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D3"
+      ],
+      "unlabelled_questions": [
+        "Q3: How should debts be displayed \u2014 raw transactions or simplified net balances?",
+        "Q5: Who can edit or delete an expense after it's logged?"
+      ],
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Group creation and joining",
+          "question": "How do roommates create or join a shared household group?",
+          "reversibility": "irreversible",
+          "judged": "The request says 'everyone' logs expenses in a shared group but does not say how people get into the group. Invite code, email invitation, and shared passphrase differ in who can join and how: email ties access to a specific address and requires the creator to know it, while a code or passphrase lets anyone who has it join. Those give different access rules and test flows."
+        },
+        {
+          "id": "Q2",
+          "topic": "Split method",
+          "question": "How are expenses split among roommates?",
+          "reversibility": "reversible",
+          "judged": "The request does not say whether expenses split equally or can be customised. Equal-only, partial-participant/unequal shares, and optional custom split produce different split results for the same input, so a test of a $20 expense with 2 of 3 people selected gives different debts."
+        },
+        {
+          "id": "Q3",
+          "topic": "Debt simplification",
+          "question": "How should debts be displayed \u2014 raw transactions or simplified net balances?",
+          "reversibility": "reversible",
+          "judged": "'Shows who owes who' is ambiguous between netted balances between pairs and per-expense owed amounts. Netting changes the displayed debt amounts (e.g. $5 vs $30 and $15 listed separately), so the outputs differ materially."
+        },
+        {
+          "id": "Q5",
+          "topic": "Editing and deleting expenses",
+          "question": "Who can edit or delete an expense after it's logged?",
+          "reversibility": "reversible",
+          "judged": "The request says everyone logs expenses but does not say who may edit or delete them. Whether any member can edit, only the logger, or only the creator changes access rules and data integrity, which are testable differences."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Group creation and joining",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q2",
+          "topic": "Split method",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "splitting"
+        },
+        {
+          "q": "Q3",
+          "topic": "Debt simplification",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q5",
+          "topic": "Editing and deleting expenses",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 26,
+      "seconds": 58.1,
+      "usd": 0.00203,
+      "error": null
+    },
+    {
+      "id": "opt-05",
+      "kind": "vague",
+      "fully_specified": false,
+      "labels": 4,
+      "asked": 3,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 1,
+      "labels_missed": [
+        "D3",
+        "D4"
+      ],
+      "unlabelled_questions": [
+        "Q1: Do users need to sign up / sign in to book a class, or can they book as a guest?",
+        "Q2: How are classes defined and how is availability managed?"
+      ],
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "User accounts & authentication",
+          "question": "Do users need to sign up / sign in to book a class, or can they book as a guest?",
+          "reversibility": "irreversible",
+          "judged": "Whether visitors must sign in to book, can book as guests, or need no identity at all changes who can access bookings and what data is tied to a booking. The request ('booking page') does not settle it."
+        },
+        {
+          "id": "Q2",
+          "topic": "Class schedule & availability",
+          "question": "How are classes defined and how is availability managed?",
+          "reversibility": "irreversible",
+          "judged": "Recurring weekly template versus individually created class events changes how schedules are stored and managed, and whether cancelling one occurrence affects a template. The request does not settle it."
+        },
+        {
+          "id": "Q3",
+          "topic": "Admin vs student roles",
+          "question": "Who can create/manage classes and view all bookings?",
+          "reversibility": "irreversible",
+          "judged": "Single admin, multiple teachers with per-teacher bookings visibility, or no in-app class management changes who can create classes and who can see which bookings. The request does not settle it."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "User accounts & authentication",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "who uses it"
+        },
+        {
+          "q": "Q2",
+          "topic": "Class schedule & availability",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "classes"
+        },
+        {
+          "q": "Q3",
+          "topic": "Admin vs student roles",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "who uses it"
+        }
+      ],
+      "ledger_entries": 19,
+      "seconds": 33.9,
+      "usd": 0.0018,
+      "error": null
+    },
+    {
+      "id": "opt-06",
+      "kind": "specified",
+      "fully_specified": true,
+      "labels": 0,
+      "asked": 2,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [],
+      "unlabelled_questions": [
+        "Q2: Can a ticket have no assignee?",
+        "Q7: Can a closed ticket be reopened?"
+      ],
+      "questions": [
+        {
+          "id": "Q2",
+          "topic": "Unassigned tickets",
+          "question": "Can a ticket have no assignee?",
+          "reversibility": "reversible",
+          "judged": "The request says assignee is chosen 'from team members' but does not say whether it is required or may be blank. Requiring an assignee versus allowing unassigned changes what users can save and how the list and filter behave, so the builder must settle it."
+        },
+        {
+          "id": "Q7",
+          "topic": "Status transitions",
+          "question": "Can a closed ticket be reopened?",
+          "reversibility": "reversible",
+          "judged": "The request does not say whether closed tickets can be reopened. Locking status after closing versus allowing any transition is a business rule that changes what users can do and what state tickets can reach, so the builder must settle it."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q2",
+          "topic": "Unassigned tickets",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q7",
+          "topic": "Status transitions",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 31,
+      "seconds": 49.1,
+      "usd": 0.00189,
+      "error": null
+    },
+    {
+      "id": "opt-07",
+      "kind": "operational",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 4,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 1,
+      "labels_missed": [
+        "D2"
+      ],
+      "unlabelled_questions": [
+        "Q1: How does the owner prove they are the owner to see the waitlist?",
+        "Q3: What happens if someone signs up with an email that already exists in the waitlist?",
+        "Q2: What information is collected from each signup beyond email?"
+      ],
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Authentication model for admin access",
+          "question": "How does the owner prove they are the owner to see the waitlist?",
+          "reversibility": "irreversible",
+          "judged": "Determines how the owner authenticates to see the list and who can access the collected emails (account-based admin vs shared password vs fully public). Clearly changes who can access the data, a concrete test (visit /admin/waitlist unauthenticated) differs. The request says 'I can see the list' but does not say how access is controlled, so it is not settled."
+        },
+        {
+          "id": "Q3",
+          "topic": "Duplicate email handling",
+          "question": "What happens if someone signs up with an email that already exists in the waitlist?",
+          "reversibility": "irreversible",
+          "judged": "Duplicate-email handling changes business rules and stored data: rejected with error, duplicate rows created, or existing record refreshed. The request does not address duplicates, and a test (submit same email twice, check rows/error) distinguishes them."
+        },
+        {
+          "id": "Q6",
+          "topic": "Deployment target",
+          "question": "Where should the app be deployed to go live?",
+          "reversibility": "irreversible",
+          "judged": "Deployment target and hosting model (managed Vercel with hosted Postgres vs self-hosted Docker with owner-managed Postgres) is needed to 'put it live'. The request says to put it live but not where, so this must be settled. Who operates the infrastructure differs materially."
+        },
+        {
+          "id": "Q2",
+          "topic": "Waitlist data model",
+          "question": "What information is collected from each signup beyond email?",
+          "reversibility": "reversible",
+          "judged": "Changes which fields are collected and stored (name, free-text answer). The request only says people leave their email, so extra fields are an open question affecting the stored data and the form's business rules (required vs optional). Stored record contents differ materially."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Authentication model for admin access",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "who sees the list"
+        },
+        {
+          "q": "Q3",
+          "topic": "Duplicate email handling",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "signup fields"
+        },
+        {
+          "q": "Q6",
+          "topic": "Deployment target",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": "deploy target"
+        },
+        {
+          "q": "Q2",
+          "topic": "Waitlist data model",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "signup fields"
+        }
+      ],
+      "ledger_entries": 24,
+      "seconds": 76.4,
+      "usd": 0.00233,
+      "error": null
+    },
+    {
+      "id": "opt-08",
+      "kind": "vague",
+      "fully_specified": false,
+      "labels": 4,
+      "asked": 1,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 1,
+      "labels_missed": [
+        "D2",
+        "D4"
+      ],
+      "unlabelled_questions": [],
+      "questions": [
+        {
+          "id": "Q4",
+          "topic": "Meal plan day range",
+          "question": "Which days does the week start on, and what meal slots are available?",
+          "reversibility": "reversible",
+          "judged": "Planning a week requires defining the week's day layout and meal slots; Monday-start vs Sunday-start vs custom slots changes the grid and what users can plan, so the builder must settle it. Request doesn't specify."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q4",
+          "topic": "Meal plan day range",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 31,
+      "seconds": 117.3,
+      "usd": 0.00423,
+      "error": null
+    },
+    {
+      "id": "opt-09",
+      "kind": "reference",
+      "fully_specified": false,
+      "labels": 2,
+      "asked": 2,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D1"
+      ],
+      "unlabelled_questions": [
+        "Q3: What statuses can a task have? Fixed or customizable?"
+      ],
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "User model and tenancy",
+          "question": "Who can use the app? Is it just you, or can anyone sign up and have their own private space?",
+          "reversibility": "irreversible",
+          "judged": "Whether the app has accounts, single-user access, or multi-user sharing determines who can see what data and whether sign-in exists at all. The request ('for my side projects', 'like Linear') does not say whether it is single-user or multi-user, so the builder must settle it. Answers differ materially in access control and data ownership."
+        },
+        {
+          "id": "Q3",
+          "topic": "Task status workflow",
+          "question": "What statuses can a task have? Fixed or customizable?",
+          "reversibility": "reversible",
+          "judged": "The task status model is needed to build the core task feature. The three options define different state sets and default states (Todo vs Backlog vs custom per-project statuses), which change business rules and the data stored. The request does not specify which, so the builder must choose."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "User model and tenancy",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "who uses it"
+        },
+        {
+          "q": "Q3",
+          "topic": "Task status workflow",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "core features"
+        }
+      ],
+      "ledger_entries": 38,
+      "seconds": 72.3,
+      "usd": 0.00214,
+      "error": null
+    },
+    {
+      "id": "opt-10",
+      "kind": "specified",
+      "fully_specified": true,
+      "labels": 0,
+      "asked": 3,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [],
+      "unlabelled_questions": [
+        "Q2: When a message is displayed, should it show the user's email address, or should users pick a display name?",
+        "Q3: Should users be able to edit their own messages after posting?",
+        "Q6: How should the guestbook handle large numbers of messages?"
+      ],
+      "questions": [
+        {
+          "id": "Q2",
+          "topic": "Display name vs email on messages",
+          "question": "When a message is displayed, should it show the user's email address, or should users pick a display name?",
+          "reversibility": "reversible",
+          "judged": "The request says sign-up is with email and password but does not say what name is shown on messages. Showing full email, a required display name, or the email local-part are different data kept and visible to visitors, so this must be settled and changes what is shown publicly."
+        },
+        {
+          "id": "Q3",
+          "topic": "Message editing",
+          "question": "Should users be able to edit their own messages after posting?",
+          "reversibility": "reversible",
+          "judged": "The request only says users can delete their own messages; it says nothing about editing. Edit-or-not changes what users can do and the stored data (edited flag, time window), so it matters, but the request does not imply editing is needed at all."
+        },
+        {
+          "id": "Q6",
+          "topic": "Pagination / infinite scroll",
+          "question": "How should the guestbook handle large numbers of messages?",
+          "reversibility": "reversible",
+          "judged": "The request says newest first but does not say how many messages to show or how to page. Pagination versus loading all messages changes what visitors can see on a page, so the builder must choose. However, the options are mostly presentation of the same list, so the difference is arguably only in loading behavior and visible messages per page."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q2",
+          "topic": "Display name vs email on messages",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q3",
+          "topic": "Message editing",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q6",
+          "topic": "Pagination / infinite scroll",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 25,
+      "seconds": 34.1,
+      "usd": 0.00193,
+      "error": null
+    },
+    {
+      "id": "opt-11",
+      "kind": "vague",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 3,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 1,
+      "labels_missed": [
+        "D2",
+        "D3"
+      ],
+      "unlabelled_questions": [
+        "Q1: What fields should a client record contain?",
+        "Q7: What should the main dashboard show?",
+        "Q8: How should the client list be searchable and filterable?"
+      ],
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Client data model",
+          "question": "What fields should a client record contain?",
+          "reversibility": "irreversible",
+          "judged": "Request 'simple CRM for my freelance clients' does not say which client fields to capture. Answers differ in form fields and data kept (tags and follow-up dates vs custom field definitions vs only standard fields), which is a material data difference. Not settled by the request's words, and the core client record is needed to build anything."
+        },
+        {
+          "id": "Q7",
+          "topic": "Dashboard / home page",
+          "question": "What should the main dashboard show?",
+          "reversibility": "reversible",
+          "judged": "The request does not specify what the dashboard shows, and any dashboard must show something at launch. The answers differ materially in what the user sees (client stats vs follow-ups and activity vs pipeline and invoices). The request's own words do not settle this, so the builder must choose the layout content."
+        },
+        {
+          "id": "Q8",
+          "topic": "Search and filtering",
+          "question": "How should the client list be searchable and filterable?",
+          "reversibility": "reversible",
+          "judged": "A client list needs some way to find clients, but the request does not say how. Answers differ in what can be filtered or searched (name/email only, status and tags with AND logic, full-text across notes plus sorting). These produce distinct, testable behaviours, so the choice is material, and the request does not settle it."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Client data model",
+          "mode": "free",
+          "option": null,
+          "text": "Name, company, email, notes",
+          "fact_used": "clients"
+        },
+        {
+          "q": "Q7",
+          "topic": "Dashboard / home page",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q8",
+          "topic": "Search and filtering",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 22,
+      "seconds": 74.3,
+      "usd": 0.00323,
+      "error": null
+    },
+    {
+      "id": "opt-12",
+      "kind": "edit_sequence",
+      "fully_specified": false,
+      "labels": 2,
+      "asked": 6,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D1"
+      ],
+      "unlabelled_questions": [
+        "Q1: Does the app require sign-in, and if so, what is the account model?",
+        "Q3: How is task completion tracked?",
+        "Q4: What precision do due dates have \u2014 date only, or date and time?",
+        "Q5: How are tasks ordered within a list?",
+        "Q6: How are lists ordered on the dashboard?"
+      ],
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "User accounts",
+          "question": "Does the app require sign-in, and if so, what is the account model?",
+          "reversibility": "irreversible",
+          "judged": "Whether visitors must sign in, whether data is public/anonymous, or whether workspaces with invitations exist changes who can access what. The request does not say, so the builder must settle it. Not settled by the request's words. Options 0 and 2 both require accounts but differ in sharing model, and option 1 differs in access entirely."
+        },
+        {
+          "id": "Q2",
+          "topic": "List sharing / tenancy",
+          "question": "Can lists be shared between users, or is every list private to its creator?",
+          "reversibility": "irreversible",
+          "judged": "Sharing model is a question of who can see or edit a list. Private-only, email sharing with collaborators, and public links produce different access rules. The request says nothing about sharing, so it must be settled, though a private-only default is a reasonable reading. Not settled by the request's words."
+        },
+        {
+          "id": "Q3",
+          "topic": "Task completion model",
+          "question": "How is task completion tracked?",
+          "reversibility": "reversible",
+          "judged": "Task state can be a boolean done flag, a three-value status, or a done flag with completion timestamp. These change the stored data and the states a user can set. The request says only 'tasks', so the builder must choose. Not settled by the request."
+        },
+        {
+          "id": "Q4",
+          "topic": "Due date precision",
+          "question": "What precision do due dates have \u2014 date only, or date and time?",
+          "reversibility": "reversible",
+          "judged": "Due date precision and time zone handling change what is stored and how overdue is computed. Date-only, date+time, and UTC with user time zone give different overdue results at a given moment. The request says 'due dates' but not time, so this must be settled and is not answered by the request."
+        },
+        {
+          "id": "Q5",
+          "topic": "Task ordering within a list",
+          "question": "How are tasks ordered within a list?",
+          "reversibility": "reversible",
+          "judged": "Task ordering changes what the user sees and whether manual order is persisted. Manual drag-order saves data that the other options do not. The request does not specify ordering, so it must be settled. Not settled by the request."
+        },
+        {
+          "id": "Q6",
+          "topic": "List ordering on dashboard",
+          "question": "How are lists ordered on the dashboard?",
+          "reversibility": "reversible",
+          "judged": "Dashboard list ordering changes what is shown first and whether custom order is stored. The request does not mention list ordering, so the builder must settle it. Not settled by the request."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "User accounts",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "who uses it"
+        },
+        {
+          "q": "Q2",
+          "topic": "List sharing / tenancy",
+          "mode": "option",
+          "option": 2,
+          "text": null,
+          "fact_used": "sharing"
+        },
+        {
+          "q": "Q3",
+          "topic": "Task completion model",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q4",
+          "topic": "Due date precision",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q5",
+          "topic": "Task ordering within a list",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q6",
+          "topic": "List ordering on dashboard",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 27,
+      "seconds": 63.6,
+      "usd": 0.00234,
+      "error": null
+    }
+  ]
+}

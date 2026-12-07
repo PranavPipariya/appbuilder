@@ -1,0 +1,1092 @@
+{
+  "set": "optimisation",
+  "models": {
+    "intent": "deepseek/deepseek-v4-flash",
+    "verifier": "anthropic/claude-haiku-5.5"
+  },
+  "profile": "developer",
+  "summary": {
+    "cases": 12,
+    "errors": 0,
+    "question_recall": 0.519,
+    "visible_coverage": 0.63,
+    "question_precision": 0.366,
+    "fp_question_rate_specified": 1.0,
+    "questions_on_specified": 10,
+    "avg_questions_per_case": 4.25,
+    "usd_total": 0.0309,
+    "usd_per_case": 0.0026
+  },
+  "cases": [
+    {
+      "id": "opt-01",
+      "kind": "vague",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 6,
+      "asked_matching": 3,
+      "labels_asked": 3,
+      "labels_assumed": 0,
+      "labels_missed": [],
+      "unlabelled_questions": [
+        "Q5: Can a user belong to multiple teams or only one?",
+        "Q2: Who can create habits and are habits shared across the team or personal?",
+        "Q4: How often are habits tracked and what defines a 'complete' day?"
+      ],
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Team creation and membership",
+          "question": "How does a team get created and how do members join?",
+          "reversibility": "irreversible",
+          "judged": "How users get into a team (invite link, join code, or email add) is core to building the app as requested for a team; the three answers yield different sign-up and join flows and access paths, so the builder must choose one."
+        },
+        {
+          "id": "Q5",
+          "topic": "Team membership limits",
+          "question": "Can a user belong to multiple teams or only one?",
+          "reversibility": "irreversible",
+          "judged": "Whether a user can belong to one team or several changes membership rules and navigation; a test that joins a second team passes for one option and fails for the other."
+        },
+        {
+          "id": "Q2",
+          "topic": "Habit ownership and creation",
+          "question": "Who can create habits and are habits shared across the team or personal?",
+          "reversibility": "reversible",
+          "judged": "Who can create, edit, and delete habits is an access rule the builder must settle to build any team habit tracker; the options give different permissions and visibility."
+        },
+        {
+          "id": "Q3",
+          "topic": "Progress visibility",
+          "question": "What can team members see about each other's habit progress?",
+          "reversibility": "reversible",
+          "judged": "Whether members can see each other's completion and streaks is a data-visibility rule; the answers produce different views and API responses, so it must be decided."
+        },
+        {
+          "id": "Q4",
+          "topic": "Tracking frequency and schedule",
+          "question": "How often are habits tracked and what defines a 'complete' day?",
+          "reversibility": "reversible",
+          "judged": "The tracking cadence (daily, scheduled weekdays, or weekly target) determines what counts as complete or missed and what appears on the dashboard, so it changes observable behaviour and must be settled."
+        },
+        {
+          "id": "Q6",
+          "topic": "Streak definition",
+          "question": "How are streaks calculated and displayed?",
+          "reversibility": "reversible",
+          "judged": "Streak computation (consecutive days versus rolling-window percentage) changes the displayed values and reset rules, so the builder must pick one to know what a user sees."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Team creation and membership",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "team setup"
+        },
+        {
+          "q": "Q5",
+          "topic": "Team membership limits",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q2",
+          "topic": "Habit ownership and creation",
+          "mode": "option",
+          "option": 2,
+          "text": null,
+          "fact_used": "editing"
+        },
+        {
+          "q": "Q3",
+          "topic": "Progress visibility",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "visibility"
+        },
+        {
+          "q": "Q4",
+          "topic": "Tracking frequency and schedule",
+          "mode": "free",
+          "option": null,
+          "text": "Daily \u2014 each habit is a yes/no per calendar day, reset at midnight in the user's local time",
+          "fact_used": "streak rule"
+        },
+        {
+          "q": "Q6",
+          "topic": "Streak definition",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "streak rule"
+        }
+      ],
+      "ledger_entries": 25,
+      "seconds": 78.2,
+      "usd": 0.00249,
+      "error": null
+    },
+    {
+      "id": "opt-02",
+      "kind": "specified",
+      "fully_specified": true,
+      "labels": 0,
+      "asked": 3,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [],
+      "unlabelled_questions": [
+        "Q2: How does a user add a book to their list?",
+        "Q5: How does a user edit an existing book's details?",
+        "Q6: What happens when a user deletes a book?"
+      ],
+      "questions": [
+        {
+          "id": "Q2",
+          "topic": "Add-book flow",
+          "question": "How does a user add a book to their list?",
+          "reversibility": "reversible",
+          "judged": "The request says they can add books but does not say where the add control lives. Inline form, modal, and separate /books/new page are different flows with different URLs and interactions, so the builder must pick one to build the request as typed."
+        },
+        {
+          "id": "Q5",
+          "topic": "Edit book UX",
+          "question": "How does a user edit an existing book's details?",
+          "reversibility": "reversible",
+          "judged": "The request requires users to edit books but does not say how. Inline editing, modal editing, and a separate edit page are observably different flows with different URLs and interactions, so the builder must settle it."
+        },
+        {
+          "id": "Q6",
+          "topic": "Delete confirmation",
+          "question": "What happens when a user deletes a book?",
+          "reversibility": "reversible",
+          "judged": "The request requires deleting books but does not specify confirmation behaviour. A confirm dialog, immediate delete with undo toast, and immediate delete with no feedback produce different observable behaviour, so the builder must settle it."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q2",
+          "topic": "Add-book flow",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q5",
+          "topic": "Edit book UX",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q6",
+          "topic": "Delete confirmation",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 29,
+      "seconds": 64.7,
+      "usd": 0.00231,
+      "error": null
+    },
+    {
+      "id": "opt-03",
+      "kind": "reference",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 5,
+      "asked_matching": 2,
+      "labels_asked": 2,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D1"
+      ],
+      "unlabelled_questions": [
+        "Q6: What permission levels should band members have?",
+        "Q2: Which entities get a kanban board view? Songs only, or also gigs and equipment?",
+        "Q3: What are the default columns/stages for a song's lifecycle on the kanban board?"
+      ],
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Single band vs multi-band platform",
+          "question": "Is this app for one specific band, or should it support multiple bands that a user can create and switch between?",
+          "reversibility": "irreversible",
+          "judged": "Single-band vs multi-band changes access rules, data scoping, and whether band selector/create/switch UI exists. The request 'my band' implies one band, but whether the app must support multiple bands is a structural choice the builder must settle to know the data model; a test (switching bands, seeing another band's data) distinguishes them."
+        },
+        {
+          "id": "Q4",
+          "topic": "Equipment model",
+          "question": "How is 'who's bringing what' tracked \u2014 per-gig checklist, general inventory, or both?",
+          "reversibility": "irreversible",
+          "judged": "Whether equipment is a global inventory linked to gigs, per-gig item lists, or freeform text yields different data models and observable flows (e.g., item deletion propagating to gig assignments, master list on Equipment page). The request explicitly mentions 'who's bringing what', so the structure of that assignment must be settled."
+        },
+        {
+          "id": "Q6",
+          "topic": "User roles and permissions",
+          "question": "What permission levels should band members have?",
+          "reversibility": "irreversible",
+          "judged": "Permission model (everyone equal vs admin/member vs admin/editor/viewer) determines who can delete, invite, and edit, which is directly observable via access tests. Even though a trello-like app for a band has implied collaboration, the builder must pick who can delete and manage members to build the app at all."
+        },
+        {
+          "id": "Q2",
+          "topic": "Kanban board scope",
+          "question": "Which entities get a kanban board view? Songs only, or also gigs and equipment?",
+          "reversibility": "reversible",
+          "judged": "Whether Gigs and Equipment are kanban or list/calendar changes which views exist and what a test sees on the page. The request says 'trello' so Songs as kanban is implied, but the other pages' view types are observable differences."
+        },
+        {
+          "id": "Q3",
+          "topic": "Song workflow stages",
+          "question": "What are the default columns/stages for a song's lifecycle on the kanban board?",
+          "reversibility": "reversible",
+          "judged": "The set of song status columns and their names/behaviour (Idea/In Progress/Done vs Idea/Rehearsing/Arranging/Recording/Ready/Retired) changes what state a song can be in and what a drag test produces. Customizable columns add admin-only flows with reassignment prompts. The trello request implies kanban columns, so the column set must be fixed."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Single band vs multi-band platform",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "who uses it, boards"
+        },
+        {
+          "q": "Q4",
+          "topic": "Equipment model",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "core features"
+        },
+        {
+          "q": "Q6",
+          "topic": "User roles and permissions",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "who uses it"
+        },
+        {
+          "q": "Q2",
+          "topic": "Kanban board scope",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "core features"
+        },
+        {
+          "q": "Q3",
+          "topic": "Song workflow stages",
+          "mode": "option",
+          "option": 2,
+          "text": null,
+          "fact_used": "core features"
+        }
+      ],
+      "ledger_entries": 44,
+      "seconds": 83.0,
+      "usd": 0.00281,
+      "error": null
+    },
+    {
+      "id": "opt-04",
+      "kind": "edit_sequence",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 4,
+      "asked_matching": 2,
+      "labels_asked": 2,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D3"
+      ],
+      "unlabelled_questions": [
+        "Q3: How should the 'who owes whom' calculation be presented?",
+        "Q4: Who can edit or delete an expense after it's created?"
+      ],
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Expense split method",
+          "question": "How are expenses divided among roommates?",
+          "reversibility": "irreversible",
+          "judged": "Request says 'logs who paid what' and implies splitting among roommates, but not how shares are computed. Equal split, custom shares, and itemized assignment produce different balances for the same expense, so the builder must pick one split model."
+        },
+        {
+          "id": "Q2",
+          "topic": "Household membership model",
+          "question": "How do roommates join a shared household?",
+          "reversibility": "irreversible",
+          "judged": "'Everyone' implies multiple roommates sharing one ledger, but how users join a shared household (invite code, search/join, email invite, single-household restriction) changes who can access which expenses and is observable through sign-up and join flows."
+        },
+        {
+          "id": "Q3",
+          "topic": "Debt settlement display",
+          "question": "How should the 'who owes whom' calculation be presented?",
+          "reversibility": "reversible",
+          "judged": "'Shows who owes who' requires a settlement display, but netted simplified debts versus per-expense IOUs yield different payment amounts and screens for the same data."
+        },
+        {
+          "id": "Q4",
+          "topic": "Expense edit and delete permissions",
+          "question": "Who can edit or delete an expense after it's created?",
+          "reversibility": "reversible",
+          "judged": "Edit and delete permissions on expenses are access rules; creator-only, anyone, or approval-based editing produce different observable behaviour. The request does not settle this, so the builder must choose."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Expense split method",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "splitting"
+        },
+        {
+          "q": "Q2",
+          "topic": "Household membership model",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q3",
+          "topic": "Debt settlement display",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "splitting"
+        },
+        {
+          "q": "Q4",
+          "topic": "Expense edit and delete permissions",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 23,
+      "seconds": 74.3,
+      "usd": 0.00201,
+      "error": null
+    },
+    {
+      "id": "opt-05",
+      "kind": "vague",
+      "fully_specified": false,
+      "labels": 4,
+      "asked": 5,
+      "asked_matching": 3,
+      "labels_asked": 3,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D2"
+      ],
+      "unlabelled_questions": [
+        "Q1: Who needs to create an account to book a class?",
+        "Q10: How should class times be displayed across time zones?"
+      ],
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Who can book",
+          "question": "Who needs to create an account to book a class?",
+          "reversibility": "irreversible",
+          "judged": "Whether guests can book without an account, and what identifies them, is core to who can book. Guest booking, sign-in-required, and magic-link flows give different access rules and different flows."
+        },
+        {
+          "id": "Q5",
+          "topic": "Admin interface",
+          "question": "Who manages the classes and how?",
+          "reversibility": "irreversible",
+          "judged": "Who manages classes (single admin, multiple instructors with super admin, or no UI management) determines roles, access rules, and whether the app can be managed at all. Users are observably different in each case."
+        },
+        {
+          "id": "Q3",
+          "topic": "Pricing model",
+          "question": "Are the yoga classes free or paid?",
+          "reversibility": "reversible",
+          "judged": "Whether classes cost money and whether payment gates a booking are core business rules. Free booking, Stripe checkout before confirmation, and donation flows produce different booking outcomes and HTTP flows. The request ('booking page') does not settle whether there is payment, so it must be settled to build the app as asked."
+        },
+        {
+          "id": "Q4",
+          "topic": "Booking management",
+          "question": "Can users cancel or reschedule their bookings?",
+          "reversibility": "reversible",
+          "judged": "Cancellation rules are core to booking behavior and the request implies bookings exist. Whether users can cancel, when, and whether they can reschedule change the access rules and the resulting database state."
+        },
+        {
+          "id": "Q10",
+          "topic": "Time zone handling",
+          "question": "How should class times be displayed across time zones?",
+          "reversibility": "reversible",
+          "judged": "Time zone handling determines what time a user sees for a class. Showing studio time, converted local time, or dual display gives observably different displayed times, and a yoga class schedule needs a defined time zone for correctness."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Who can book",
+          "mode": "option",
+          "option": 2,
+          "text": null,
+          "fact_used": "who uses it"
+        },
+        {
+          "q": "Q5",
+          "topic": "Admin interface",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "who uses it"
+        },
+        {
+          "q": "Q3",
+          "topic": "Pricing model",
+          "mode": "free",
+          "option": null,
+          "text": "Students pay in person; there are no payments in the app.",
+          "fact_used": "payments"
+        },
+        {
+          "q": "Q4",
+          "topic": "Booking management",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "cancellation"
+        },
+        {
+          "q": "Q10",
+          "topic": "Time zone handling",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 21,
+      "seconds": 61.2,
+      "usd": 0.00295,
+      "error": null
+    },
+    {
+      "id": "opt-06",
+      "kind": "specified",
+      "fully_specified": true,
+      "labels": 0,
+      "asked": 5,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [],
+      "unlabelled_questions": [
+        "Q2: Should the status field include intermediate states beyond open and closed?",
+        "Q3: How do team members edit an existing ticket?",
+        "Q4: Should the status and assignee filters allow selecting one value or multiple values at once?",
+        "Q6: Should the customer be identified by email only, or include additional fields?",
+        "Q7: Can a ticket have no assignee, or must every ticket be assigned to a team member?"
+      ],
+      "questions": [
+        {
+          "id": "Q2",
+          "topic": "Status values beyond open/closed",
+          "question": "Should the status field include intermediate states beyond open and closed?",
+          "reversibility": "reversible",
+          "judged": "The request explicitly fixes status as open/closed, so the answer 'open or closed only' matches the request exactly. The 4-status and 3-status variants add statuses the user never asked for, and tests (status values, filter options, allowed transitions) clearly differ."
+        },
+        {
+          "id": "Q3",
+          "topic": "Ticket editing UX",
+          "question": "How do team members edit an existing ticket?",
+          "reversibility": "reversible",
+          "judged": "The request requires create and edit of tickets but does not say how editing is presented. Full-page detail, modal, and inline editing produce different routes, flows and DOM behaviour (navigation vs. no navigation, /tickets/[id] existence), so the builder must choose one to build a concrete app."
+        },
+        {
+          "id": "Q4",
+          "topic": "Filter UI \u2014 single vs multi-select",
+          "question": "Should the status and assignee filters allow selecting one value or multiple values at once?",
+          "reversibility": "reversible",
+          "judged": "The request says 'filter by status and assignee' without specifying single or multi-select. Single-select and multi-select filters return different result sets for the same input, so tests distinguish them, and the builder must pick one."
+        },
+        {
+          "id": "Q6",
+          "topic": "Customer information fields",
+          "question": "Should the customer be identified by email only, or include additional fields?",
+          "reversibility": "reversible",
+          "judged": "The request says the table shows 'customer email' explicitly, so the email-only variant matches the request. Name fields, or a phone field, add data the user never mentioned and would be optional extras that are not required to build the requested app."
+        },
+        {
+          "id": "Q7",
+          "topic": "Unassigned tickets",
+          "question": "Can a ticket have no assignee, or must every ticket be assigned to a team member?",
+          "reversibility": "reversible",
+          "judged": "The request says each ticket has an assignee chosen from team members, which implies assignment is required. The optional variant would allow null assignees and an 'unassigned' filter, which changes validation, data and filter behaviour, so the builder must settle it."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q2",
+          "topic": "Status values beyond open/closed",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q3",
+          "topic": "Ticket editing UX",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q4",
+          "topic": "Filter UI \u2014 single vs multi-select",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q6",
+          "topic": "Customer information fields",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q7",
+          "topic": "Unassigned tickets",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 32,
+      "seconds": 97.4,
+      "usd": 0.00374,
+      "error": null
+    },
+    {
+      "id": "opt-07",
+      "kind": "operational",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 5,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 1,
+      "labels_missed": [
+        "D2"
+      ],
+      "unlabelled_questions": [
+        "Q1: How should you (the app owner) authenticate to see the waitlist?",
+        "Q2: What should the landing page say about your app idea? You didn't describe it yet.",
+        "Q3: What information should the waitlist form collect beyond email?",
+        "Q6: What should the admin waitlist view include beyond a simple list?"
+      ],
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Admin authentication model",
+          "question": "How should you (the app owner) authenticate to see the waitlist?",
+          "reversibility": "irreversible",
+          "judged": "The user asked to see the list, so the owner must have some access control on the admin view. The options differ in how the owner authenticates (seeded account sign-in, shared password, or magic link), which produces different login flows and session behavior that tests can observe."
+        },
+        {
+          "id": "Q5",
+          "topic": "Deployment target",
+          "question": "Where should the app be deployed live?",
+          "reversibility": "irreversible",
+          "judged": "The user asked to put the page live, so the builder must know where it is hosted. Vercel auto-deploy, a Docker server, and a generic build differ in deployment flow and required environment configuration, which are observable to the owner."
+        },
+        {
+          "id": "Q2",
+          "topic": "Landing page content / app identity",
+          "question": "What should the landing page say about your app idea? You didn't describe it yet.",
+          "reversibility": "reversible",
+          "judged": "The landing page content differs: a generic placeholder title, a custom app name and pitch, or a bare headline with no description. A test checking for the heading text or the presence of the app description would pass for one option and fail for another."
+        },
+        {
+          "id": "Q3",
+          "topic": "Additional signup fields",
+          "question": "What information should the waitlist form collect beyond email?",
+          "reversibility": "reversible",
+          "judged": "The form fields and stored data differ: email only, email plus optional name, or email plus required name plus optional message. Required fields and stored columns are observable through form validation and the admin list."
+        },
+        {
+          "id": "Q6",
+          "topic": "Admin list features",
+          "question": "What should the admin waitlist view include beyond a simple list?",
+          "reversibility": "reversible",
+          "judged": "The user asked to see the list, so the admin view must show entries. The options differ in columns, export, deletion, and stats. Delete and export are features the user did not ask for, but the answers differ observably in what the admin page shows, so the decision still changes the built app."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Admin authentication model",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q5",
+          "topic": "Deployment target",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": "deploy target"
+        },
+        {
+          "q": "Q2",
+          "topic": "Landing page content / app identity",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": "page copy and visuals"
+        },
+        {
+          "q": "Q3",
+          "topic": "Additional signup fields",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "signup fields"
+        },
+        {
+          "q": "Q6",
+          "topic": "Admin list features",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "who sees the list"
+        }
+      ],
+      "ledger_entries": 19,
+      "seconds": 59.7,
+      "usd": 0.00216,
+      "error": null
+    },
+    {
+      "id": "opt-08",
+      "kind": "vague",
+      "fully_specified": false,
+      "labels": 4,
+      "asked": 5,
+      "asked_matching": 3,
+      "labels_asked": 2,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D2",
+        "D4"
+      ],
+      "unlabelled_questions": [
+        "Q1: What fields should a recipe have beyond title, ingredients, and instructions?",
+        "Q6: Can users edit or delete recipes after creation?"
+      ],
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Recipe data model",
+          "question": "What fields should a recipe have beyond title, ingredients, and instructions?",
+          "reversibility": "irreversible",
+          "judged": "Recipe data model differs: free-text ingredients/instructions vs structured ingredients with quantities/units and prep/cook/servings. Tests creating a recipe with a quantity field would pass for one answer and fail for another. The request ('save recipes') implies recipes exist, so the shape of a recipe must be settled. Answer 2's photo/URL/tags are optional extras, but the choice among the three answers still matters for building the recipe form, so the decision is in scope as a whole."
+        },
+        {
+          "id": "Q2",
+          "topic": "Meal plan data model",
+          "question": "How should meals be assigned to the week?",
+          "reversibility": "irreversible",
+          "judged": "Meal plan slot structure (one per day, three fixed meal types, or custom named slots) is core to 'plan meals for the week'. Assigning a recipe to Monday dinner vs Monday would produce observably different plan state and UI."
+        },
+        {
+          "id": "Q5",
+          "topic": "Sharing and privacy",
+          "question": "Can users see each other's recipes or meal plans?",
+          "reversibility": "irreversible",
+          "judged": "Access rules differ: private-only data vs public recipes visible to other users. Whether user B can see user A's recipes is a core access rule that the builder must settle, since the request does not say whether the app is multi-user or private. Tests on browsing other users' recipes would differ observably."
+        },
+        {
+          "id": "Q6",
+          "topic": "Recipe editing and deletion",
+          "question": "Can users edit or delete recipes after creation?",
+          "reversibility": "reversible",
+          "judged": "Whether recipes can be edited or deleted is a basic CRUD business rule. Edit/delete buttons and propagation into meal plans produce observably different behaviour. Saving a recipe implies some way to manage it, so the builder must decide this."
+        },
+        {
+          "id": "Q7",
+          "topic": "Meal plan editing",
+          "question": "How does the user interact with the meal plan?",
+          "reversibility": "reversible",
+          "judged": "Assignment interaction (drag-and-drop from a recipe list vs per-slot dropdown) changes the UI flow observably. A test that drags a recipe versus selecting it from a dropdown would fail on the other build. The request does not specify the interaction, so it must be decided, though both are equivalent in data outcome."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Recipe data model",
+          "mode": "option",
+          "option": 2,
+          "text": null,
+          "fact_used": "recipes"
+        },
+        {
+          "q": "Q2",
+          "topic": "Meal plan data model",
+          "mode": "option",
+          "option": 2,
+          "text": null,
+          "fact_used": "meal plan"
+        },
+        {
+          "q": "Q5",
+          "topic": "Sharing and privacy",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "who uses it"
+        },
+        {
+          "q": "Q6",
+          "topic": "Recipe editing and deletion",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "recipes"
+        },
+        {
+          "q": "Q7",
+          "topic": "Meal plan editing",
+          "mode": "option",
+          "option": 2,
+          "text": null,
+          "fact_used": "meal plan"
+        }
+      ],
+      "ledger_entries": 23,
+      "seconds": 53.0,
+      "usd": 0.00282,
+      "error": null
+    },
+    {
+      "id": "opt-09",
+      "kind": "reference",
+      "fully_specified": false,
+      "labels": 2,
+      "asked": 6,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 1,
+      "labels_missed": [],
+      "unlabelled_questions": [
+        "Q2: What statuses can a task go through?",
+        "Q4: How are tasks ordered within a project?",
+        "Q7: What fields does a project have?",
+        "Q8: What fields does a task have beyond title and status?",
+        "Q9: What does the home page show after sign-in?"
+      ],
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Data model: what is a 'project' vs a 'task'?",
+          "question": "What are the core entities and how do they relate?",
+          "reversibility": "irreversible",
+          "judged": "The request ('like Linear') implies tasks belong to projects, but the cardinality and grouping differ: one project per task (answer 0), optional label (answer 1), or projects with no sub-items (answer 2). Access/data model differs, so the builder must settle it."
+        },
+        {
+          "id": "Q2",
+          "topic": "Task status workflow",
+          "question": "What statuses can a task go through?",
+          "reversibility": "reversible",
+          "judged": "Status set and default differ (3 statuses Backlog/Done vs 4 statuses vs Open/Closed toggle). Tests on default status and allowed transitions would pass for one and fail for another. Linear-like tasks need a status, so this must be settled."
+        },
+        {
+          "id": "Q4",
+          "topic": "Task ordering",
+          "question": "How are tasks ordered within a project?",
+          "reversibility": "reversible",
+          "judged": "Ordering rules are observable: manual drag persistence, newest-first, or status-grouped ordering. A test on where a new task appears or whether drag persists distinguishes them. The list must have some defined order, so the builder must choose."
+        },
+        {
+          "id": "Q7",
+          "topic": "Project metadata",
+          "question": "What fields does a project have?",
+          "reversibility": "reversible",
+          "judged": "Project creation form fields differ (name+description+emoji/color vs name-only vs name+description+due date+color). Tests on form fields and card contents would distinguish them. Projects must be created somehow, so the builder must settle the fields."
+        },
+        {
+          "id": "Q8",
+          "topic": "Task detail view",
+          "question": "What fields does a task have beyond title and status?",
+          "reversibility": "reversible",
+          "judged": "Task creation form fields differ (title+description+status+priority+project vs title-only vs adding due date). Form tests and detail page contents are observably different, and the builder must settle the fields to build a task form."
+        },
+        {
+          "id": "Q9",
+          "topic": "Dashboard / home page",
+          "question": "What does the home page show after sign-in?",
+          "reversibility": "reversible",
+          "judged": "The home page shows different things: a flat task list, a project card grid, or a kanban board. Tests on what loads after sign-in and how users navigate would pass for one and fail for another. The landing view must be decided."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Data model: what is a 'project' vs a 'task'?",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "core features"
+        },
+        {
+          "q": "Q2",
+          "topic": "Task status workflow",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "core features"
+        },
+        {
+          "q": "Q4",
+          "topic": "Task ordering",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q7",
+          "topic": "Project metadata",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q8",
+          "topic": "Task detail view",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "core features"
+        },
+        {
+          "q": "Q9",
+          "topic": "Dashboard / home page",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 39,
+      "seconds": 55.5,
+      "usd": 0.00262,
+      "error": null
+    },
+    {
+      "id": "opt-10",
+      "kind": "specified",
+      "fully_specified": true,
+      "labels": 0,
+      "asked": 2,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [],
+      "unlabelled_questions": [
+        "Q2: What name/identifier should appear next to each message?",
+        "Q5: How should the message list handle many messages?"
+      ],
+      "questions": [
+        {
+          "id": "Q2",
+          "topic": "User identity display",
+          "question": "What name/identifier should appear next to each message?",
+          "reversibility": "reversible",
+          "judged": "Showing an author identity on each message is implied, but the request does not say what identifier to show. Answer 1 adds a required display-name field to sign-up, which changes the sign-up form (an observable flow). Answer 0 shows the full email publicly, answer 2 shows the local part of the email. These produce different visible output and different sign-up requirements, so the builder must choose one to build exactly what is asked."
+        },
+        {
+          "id": "Q5",
+          "topic": "Pagination / infinite scroll",
+          "question": "How should the message list handle many messages?",
+          "reversibility": "reversible",
+          "judged": "The request says the home page shows messages newest first but does not say how many or how they are paged. Rendering all messages, paginating with Next/Previous, and infinite scroll yield different page behaviour and HTTP requests, so the builder must settle how the list is delivered to build the page at all."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q2",
+          "topic": "User identity display",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q5",
+          "topic": "Pagination / infinite scroll",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 26,
+      "seconds": 38.0,
+      "usd": 0.00245,
+      "error": null
+    },
+    {
+      "id": "opt-11",
+      "kind": "vague",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 3,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 1,
+      "labels_missed": [
+        "D2",
+        "D3"
+      ],
+      "unlabelled_questions": [
+        "Q1: What fields should a client record contain?",
+        "Q6: What should the main dashboard show?",
+        "Q7: How should clients be searchable and filterable?"
+      ],
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Client data model",
+          "question": "What fields should a client record contain?",
+          "reversibility": "reversible",
+          "judged": "The fields a client form collects and what the list/detail views show are core data-model and UI decisions the builder must settle; the three options differ in required fields, columns, and whether tags/custom fields exist."
+        },
+        {
+          "id": "Q6",
+          "topic": "Dashboard / home page",
+          "question": "What should the main dashboard show?",
+          "reversibility": "reversible",
+          "judged": "Whether the home page is a dashboard or the client list is a basic navigation/landing-page decision the builder must settle to produce the app; the options show different home-screen contents and flows (e.g., the search-bar-on-home option changes the first screen)."
+        },
+        {
+          "id": "Q7",
+          "topic": "Search and filtering",
+          "question": "How should clients be searchable and filterable?",
+          "reversibility": "reversible",
+          "judged": "The request implies some way to find clients, so the builder must decide search scope and whether filters exist. Searching name/email only versus across notes, and the presence of filters, produce different results for the same query, so these are testable differences."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Client data model",
+          "mode": "free",
+          "option": null,
+          "text": "Name, company, email, notes",
+          "fact_used": "clients"
+        },
+        {
+          "q": "Q6",
+          "topic": "Dashboard / home page",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q7",
+          "topic": "Search and filtering",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 21,
+      "seconds": 59.4,
+      "usd": 0.00264,
+      "error": null
+    },
+    {
+      "id": "opt-12",
+      "kind": "edit_sequence",
+      "fully_specified": false,
+      "labels": 2,
+      "asked": 2,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D1",
+        "D2"
+      ],
+      "unlabelled_questions": [
+        "Q1: Who can see a user's lists and tasks?",
+        "Q5: How are tasks ordered within a list?"
+      ],
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Data privacy / tenancy",
+          "question": "Who can see a user's lists and tasks?",
+          "reversibility": "irreversible",
+          "judged": "Sharing and access rules are unspecified by 'lists, each list has tasks'; the answers (private per-user, workspace-shared, link-shared) yield different access behaviour, so the builder must settle who can see a list. Every answer is a data/access rule, not an optional extra."
+        },
+        {
+          "id": "Q5",
+          "topic": "Task ordering within a list",
+          "question": "How are tasks ordered within a list?",
+          "reversibility": "reversible",
+          "judged": "Tasks in a list must be displayed in some order, and the request's due-date emphasis makes the choice matter. Manual drag order, due-date sort, and creation order produce different task orderings in the UI, so the builder must settle it to build the list view."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Data privacy / tenancy",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "who uses it, sharing"
+        },
+        {
+          "q": "Q5",
+          "topic": "Task ordering within a list",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 20,
+      "seconds": 35.3,
+      "usd": 0.00193,
+      "error": null
+    }
+  ]
+}

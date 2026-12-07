@@ -1,0 +1,232 @@
+{
+  "set": "optimisation",
+  "models": {
+    "intent": "deepseek/deepseek-v4-flash",
+    "verifier": "anthropic/claude-haiku-5.5"
+  },
+  "profile": "developer",
+  "summary": {
+    "cases": 1,
+    "errors": 0,
+    "question_recall": 1.0,
+    "visible_coverage": 1.0,
+    "question_precision": 0.25,
+    "fp_question_rate_specified": null,
+    "questions_on_specified": 0,
+    "avg_questions_per_case": 12.0,
+    "usd_total": 0.0034,
+    "usd_per_case": 0.0034
+  },
+  "cases": [
+    {
+      "id": "opt-01",
+      "kind": "vague",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 12,
+      "asked_matching": 3,
+      "labels_asked": 3,
+      "labels_assumed": 0,
+      "labels_missed": [],
+      "unlabelled_questions": [
+        "Q10: Should the app include Stripe test-mode payments, and if so, what is the model?",
+        "Q3: Who can create, edit, and delete habits for the team?",
+        "Q4: How often should habits be tracked \u2014 daily, weekly, or custom schedules?",
+        "Q6: What statistics or streaks should be shown?",
+        "Q7: Should the app send reminders to log habits?",
+        "Q8: Should habit logs update in realtime across team members?",
+        "Q9: How should the app work on mobile devices?",
+        "Q11: Should users be able to upload files (e.g. habit evidence, profile pictures)?",
+        "Q12: Should background jobs be used (e.g. for reminders, streak recalculation, data cleanup)?"
+      ],
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Team structure and membership",
+          "question": "How are teams created and who can join?",
+          "reversibility": "irreversible",
+          "judged": "Answer 0 has one shared team with no switcher or creation; answer 1 lets users create teams, invite via links, and switch teams; answer 2 has public team discovery and join requests. A test creating a team or viewing a join request passes for one and fails for the others."
+        },
+        {
+          "id": "Q2",
+          "topic": "Habit visibility and privacy",
+          "question": "Who can see each team member's habit logs?",
+          "reversibility": "irreversible",
+          "judged": "Answer 0 lets any member see all members' individual histories; answer 1 restricts regular members to their own logs; answer 2 allows only aggregate percentages with no individual attribution. A test viewing another member's log yields different results across these."
+        },
+        {
+          "id": "Q5",
+          "topic": "Time zone handling",
+          "question": "What time zone determines a 'day' for habit logging?",
+          "reversibility": "irreversible",
+          "judged": "Answer 0 uses each user's local timezone for day boundaries; answer 1 uses a team-set timezone regardless of location; answer 2 uses UTC for everyone. A user in UTC+12 logging at a given moment would see a different 'today' or day-reset time across these options."
+        },
+        {
+          "id": "Q10",
+          "topic": "Payments model",
+          "question": "Should the app include Stripe test-mode payments, and if so, what is the model?",
+          "reversibility": "irreversible",
+          "judged": "Answer 0 has no payments and all features free; answer 1 has Stripe checkout with free-tier limits; answer 2 has keys but no payment flow. A test creating a 6th habit on a free team or running a checkout flow gives different results."
+        },
+        {
+          "id": "Q3",
+          "topic": "Habit creation and management",
+          "question": "Who can create, edit, and delete habits for the team?",
+          "reversibility": "reversible",
+          "judged": "Answer 0 restricts habit creation to admins; answer 1 uses a proposal and approval workflow; answer 2 lets any member create and edit habits directly. A regular member creating a habit directly succeeds only under answer 2 and fails under answer 0, and proposal flows exist only under answer 1."
+        },
+        {
+          "id": "Q4",
+          "topic": "Habit frequency and scheduling",
+          "question": "How often should habits be tracked \u2014 daily, weekly, or custom schedules?",
+          "reversibility": "reversible",
+          "judged": "Answer 0 requires every habit to be logged daily; answer 1 supports weekly habits with Mon-Sun completion; answer 2 supports custom day schedules. A weekly habit shown on the dashboard daily or a weekday-only habit appearing on Saturday distinguishes them."
+        },
+        {
+          "id": "Q6",
+          "topic": "Streaks and statistics",
+          "question": "What statistics or streaks should be shown?",
+          "reversibility": "reversible",
+          "judged": "Answer 0 shows only per-habit current streak; answer 1 adds longest streak, monthly percentage, and a calendar; answer 2 adds trend charts, leaderboards, and heatmaps. Viewing a leaderboard or calendar page distinguishes them."
+        },
+        {
+          "id": "Q7",
+          "topic": "Reminders and notifications",
+          "question": "Should the app send reminders to log habits?",
+          "reversibility": "reversible",
+          "judged": "Answer 0 has no reminders; answer 1 shows an in-app banner; answer 2 sends reminder emails at a configured time with opt-out. Checking for an email sent at 8pm or an opt-out setting distinguishes them."
+        },
+        {
+          "id": "Q8",
+          "topic": "Realtime updates",
+          "question": "Should habit logs update in realtime across team members?",
+          "reversibility": "reversible",
+          "judged": "Answer 0 requires refresh to see other members' updates; answer 1 requires live updates within one second. Two browser sessions where one logs a habit show the change immediately only under answer 1."
+        },
+        {
+          "id": "Q9",
+          "topic": "Mobile experience",
+          "question": "How should the app work on mobile devices?",
+          "reversibility": "reversible",
+          "judged": "Answer 0 is responsive web only; answer 1 adds PWA install, manifest, service worker, and offline logging. Checking for an installable manifest or offline logging behavior distinguishes them."
+        },
+        {
+          "id": "Q11",
+          "topic": "File uploads",
+          "question": "Should users be able to upload files (e.g. habit evidence, profile pictures)?",
+          "reversibility": "reversible",
+          "judged": "Answer 0 has no uploads; answer 1 allows avatar uploads shown in team views; answer 2 allows habit evidence photos visible to teammates. Uploading an avatar or attaching a photo to a log succeeds only under one of the non-zero options, and each of those differs in what can be uploaded and where it appears."
+        },
+        {
+          "id": "Q12",
+          "topic": "Background jobs",
+          "question": "Should background jobs be used (e.g. for reminders, streak recalculation, data cleanup)?",
+          "reversibility": "reversible",
+          "judged": "Answer 0 processes everything synchronously with no worker or cron; answer 1 uses a daily cron and an async job queue for streak resets and reminders. Observing a scheduled reset or reminder that runs without any user request distinguishes them."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Team structure and membership",
+          "mode": "option",
+          "option": 2,
+          "text": null,
+          "fact_used": "team setup"
+        },
+        {
+          "q": "Q2",
+          "topic": "Habit visibility and privacy",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "visibility"
+        },
+        {
+          "q": "Q5",
+          "topic": "Time zone handling",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "streak rule"
+        },
+        {
+          "q": "Q10",
+          "topic": "Payments model",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q3",
+          "topic": "Habit creation and management",
+          "mode": "option",
+          "option": 2,
+          "text": null,
+          "fact_used": "editing"
+        },
+        {
+          "q": "Q4",
+          "topic": "Habit frequency and scheduling",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "streak rule"
+        },
+        {
+          "q": "Q6",
+          "topic": "Streaks and statistics",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "streak rule"
+        },
+        {
+          "q": "Q7",
+          "topic": "Reminders and notifications",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q8",
+          "topic": "Realtime updates",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q9",
+          "topic": "Mobile experience",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q11",
+          "topic": "File uploads",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q12",
+          "topic": "Background jobs",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 30,
+      "seconds": 95.8,
+      "usd": 0.00345,
+      "error": null
+    }
+  ]
+}
