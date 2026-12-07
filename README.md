@@ -75,19 +75,31 @@ Source map: `src/appbuilder/` — `intent.py` / `plancard.py` (Plan mode), `ledg
 ## Tests and measurement
 
 ```bash
-uv run pytest                                   # unit tests, ~25s, no Docker, no model calls
+uv run pytest                                   # 60 unit tests, ~25s, no Docker, no model calls
 uv run python tests/integration_phase3.py      # sandbox against a real stack (Docker, $0)
 uv run python tests/integration_phase7.py      # hidden variants, explorer probes, screenshots (Docker, $0)
+uv run python tests/integration_phase8.py      # production image, one-off migrations, smoke test (Docker, $0)
+uv run python tests/integration_phase9.py      # uploads, email, background jobs kits (Docker, $0)
+uv run python tests/integration_realtime.py    # realtime kit: NOTIFY → SSE, reconnect + refetch (Docker, $0)
 uv run python tests/e2e_plan.py                 # Plan mode in a real terminal (~$0.002)
 uv run python tests/e2e_phase4.py               # full build + injected regression (~$0.06)
+uv run python tests/live_import.py              # import + behavior baseline catches a broken behavior (~$0.003)
 template/selftest.sh                            # the golden template's own checks
 
 uv run python -m appbuilder.evals_intent        # question recall/precision on the optimisation set (~$0.03)
 uv run python -m appbuilder.evals_bugs          # seeded-bug detection + clean-app false positives ($0)
+uv run python -m appbuilder.evals_claims        # claims of success vs evidence, from traces ($0)
 ```
 
 Every model call is also written to `~/.appbuilder/cost.jsonl`. Results go to `evals/results/`.
 
 ## Status
 
-See [docs/progress.md](docs/progress.md) for each phase's decision, number and spend. Not yet exercised for real: deploys (no Fly/Vercel/Neon accounts yet; Vercel flags checked against CLI 46), Stripe payments (needs a test key), the paid evaluation runs (build-level ablations, repeated intent runs) and the one-time holdout run.
+Every phase of the plan is built. Headline numbers (details and spend per phase in [docs/progress.md](docs/progress.md)):
+
+- **Verification:** seeded-bug campaign **8/8 detected, 0/3 clean runs falsely flagged** ($0); the explorer found a real bug in the template; the import baseline caught a broken existing behavior.
+- **Intent:** optimisation-set baseline recall 0.55, precision 0.37; the in-scope rule cut one case from 12 to 5 questions. Open problem: questions on fully specified prompts (target 0).
+- **Kits:** uploads, email, background jobs and realtime verified live; payments needs a Stripe test key.
+- **Deploy:** production image, migrations, smoke test and cleanup verified locally.
+
+Not yet exercised for real: deploys to Fly/Vercel/Neon (no accounts yet), Stripe payments (no test key), the paid evaluation runs (build-level ablations, repeated intent runs, model-written bugs; about $18 in total) and the one-time holdout run (waiting for the user's holdout prompts).
