@@ -102,3 +102,16 @@ def test_explorer_keeps_only_findings_that_reproduced(tmp_path, monkeypatch):
     assert len(out.regression_specs) == 1 and (p.harness / out.regression_specs[0]).read_text().count("[EX-01]") == 1
     assert out.proposed_ids and led.entries[out.proposed_ids[0]].status == "proposed"
     assert json.loads((p.harness / "acceptance" / "hashes.json").read_text())  # regression spec frozen into the manifest
+
+
+def test_parallel_probes_get_distinct_ids(tmp_path, monkeypatch):
+    import time as _t
+    p = Project.create("par", root=tmp_path)
+    led = Ledger(p.harness / "intent")
+    monkeypatch.setattr(ex_mod, "run_browser", lambda stack, body, timeout=180: (_t.sleep(0.2), {"ok": True, "__console_errors": []})[1])
+    model = ScriptedModel(script=[
+        ai("", call("run_probe", title="a", body="1"), call("run_probe", title="b", body="2"), call("run_probe", title="c", body="3")),
+        ai("", call("ExplorerFindings", findings=[], coverage=[])),
+    ])
+    out = asyncio.run(ex_mod.explore(p, stack=None, ledger=led, settings=Settings(), tracer=Tracer(harness_dir=p.harness), model=model))
+    assert sorted(pr["id"] for pr in out.probes) == ["P1", "P2", "P3"]

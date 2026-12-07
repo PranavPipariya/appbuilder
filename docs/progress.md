@@ -80,7 +80,9 @@ One entry per phase: what shipped, the decision and the number for the daily dis
 
 - **Shipped:** `appbuilder import <path> [name]`: compatibility check (Next.js App Router + TypeScript supported; Prisma/older Next partial with reasons; Pages Router or non-Next refused), a safe copy (no `node_modules`, `.next`, `.env`, or the original `.git`; the original repo is untouched; the harness starts its own history), the repo's own install/dev/migrate command, inferred conventions → `inferred` ledger entries + project memory + an app summary for the explorer, and a **behavior baseline before any change**: the explorer runs in baseline mode and every probe that passes twice becomes a `BL-NN` regression check frozen into the hash manifest.
 - **Tests:** 4 unit tests (compatibility levels, safe copy, baseline keeps only twice-passing probes, conventions).
-- **Spend:** $0.
+- **Live** (`tests/live_import.py`, $0.003): an existing notes app imported as "supported"; 6 accurate conventions inferred; the explorer's baseline covered the main flow (sign up → create a note → reload → still there) and redirects; 2 BL checks frozen; both pass on the unchanged app; after an "over-eager rewrite" that drops the form handler, **BL-02 fails** — the baseline catches the broken existing behavior. Two probes that failed on the unchanged app were left out, as designed.
+- **Two fixes from the live run (F29):** parallel `run_probe` calls all got the id `P1` (the counter was read before any call incremented it), so findings could attach to the wrong probe — ids are now allocated under a lock, with a regression test; and the first baseline spent its probes on auth pages and missed the main flow, so baseline mode now covers each page's primary action first.
+- **Spend:** $0.005.
 
 ## Phase 11 — experiment tooling (7 Dec 2026; runs pending a cost go-ahead)
 

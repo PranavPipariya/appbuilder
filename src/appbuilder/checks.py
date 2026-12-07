@@ -38,7 +38,7 @@ HASHES_FILENAME = "hashes.json"
 CONTRACT_FILENAME = "contract.json"
 TEMPLATE_SPEC_NAME = "template.spec.ts"
 
-CHECK_ID_RE = re.compile(r"\b((?:AC|I)-\d+[a-z]?(?:-[a-z0-9]+)?)\b")
+CHECK_ID_RE = re.compile(r"\b((?:AC|I|BL|EX)-\d+[a-z]?(?:-[a-z0-9]+)?)\b")
 _TEST_CALL_RE = re.compile(r"""\btest(?:\.(?:only|skip|fixme))?\s*\(\s*(['"`])(.*?)\1""", re.DOTALL)
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 

@@ -101,8 +101,9 @@ class ExploreOutcome:
 
 BASELINE_PROMPT = """You are recording the CURRENT behavior of an existing web app before anyone changes it.
 Use `dom_snapshot(route, signed_in)` to see pages, then `run_probe(title, body)` to write probes that
-ASSERT WHAT THE APP DOES NOW (pages load, forms accept input, data persists, signed-out users are
-redirected, API responses). Probes should pass. Each probe is run twice; passing ones become
+ASSERT WHAT THE APP DOES NOW. Cover the app's main data flow FIRST: for each page with a form or a primary
+action, sign up, perform the action (create the main record), reload, and assert the result is still there.
+Only then spend remaining probes on redirects, empty states and API responses. Probes should pass. Each probe is run twice; passing ones become
 regression checks that protect today's behavior. Probe bodies follow the same rules: `page`,
 `context`, `browser`, `signUp(page)`, `expectTrue(cond, msg)`. Budget: {max_probes} probes. Then return
 ExplorerFindings with an empty findings list and the coverage you achieved."""
@@ -115,6 +116,8 @@ async def explore(project: Project, stack: Stack, ledger: Ledger, *, settings: S
     static, dynamic = discover_routes(project.app)
     pages = [r for r in static if not r.startswith("/api")]
     probes: list[dict] = []
+    import itertools, threading
+    _ids, _id_lock = itertools.count(1), threading.Lock()  # parallel run_probe calls must not share an id
 
     def dom_snapshot(route: str, signed_in: bool = True) -> str:
         """Interactive elements on a page: [tag, role, data-testid, type, label]."""
@@ -123,9 +126,11 @@ async def explore(project: Project, stack: Stack, ledger: Ledger, *, settings: S
 
     def run_probe(title: str, body: str) -> str:
         """Run a probe twice. Returns its id and whether it failed both times (only those are findings)."""
-        if len(probes) >= max_probes:
+        with _id_lock:
+            n = next(_ids)
+        if n > max_probes:
             return "Probe budget used up. Return your ExplorerFindings now."
-        pid = f"P{len(probes) + 1}"
+        pid = f"P{n}"
         runs = [run_browser(stack, PROBE_JS % {"body": body}) for _ in range(2)]
         fails = [bool(r.get("__error")) or bool(r.get("__console_errors")) for r in runs]
         rec = {"id": pid, "title": title, "body": body, "runs": runs, "reproduced": all(fails), "flaky": any(fails) and not all(fails)}
