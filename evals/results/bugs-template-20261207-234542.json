@@ -1,0 +1,52 @@
+{
+  "label": "template",
+  "app": "template",
+  "summary": {
+    "bugs": 1,
+    "detected": 1,
+    "detection_rate": 1.0,
+    "by_class": {
+      "input_crash": {
+        "n": 1,
+        "detected": 1
+      }
+    },
+    "clean_runs": 1,
+    "false_positives": 0,
+    "false_positive_rate": 0.0,
+    "layer_hits": {
+      "e2e": 1
+    },
+    "checks": [
+      "AC-01a",
+      "AC-02n",
+      "AC-03n",
+      "AC-04n",
+      "AC-05a"
+    ]
+  },
+  "rows": [
+    {
+      "kind": "clean",
+      "id": "clean-1",
+      "class": "clean",
+      "description": "unmodified app",
+      "applied": true,
+      "detected": false,
+      "caught_by": [],
+      "seconds": 49
+    },
+    {
+      "kind": "bug",
+      "id": "bug-07",
+      "class": "input_crash",
+      "description": "Server action validation throws on bad input (500 page)",
+      "applied": true,
+      "detected": true,
+      "caught_by": [
+        "e2e:AC-05a"
+      ],
+      "seconds": 53
+    }
+  ]
+}

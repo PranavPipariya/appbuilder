@@ -83,3 +83,11 @@ One entry per phase: what shipped, the decision and the number for the daily dis
 - **Shipped:** `Settings.ablate` switches to turn each component off once: `behavior_test` (ask every candidate), `same_family_judge` (behavior test on the intent model's family), `ledger_injection`, `hidden_variants`, `explorer`, `decision_report`, `same_family_verifier` (verifier/explorer/reviewer on the builder's model). `python -m appbuilder.evals_intent --ablate <list>` labels results with the switches. The final holdout run refuses to read anything unless every holdout file matches its manifest and the manifest matches `evals/HOLDOUT.sha256`, recorded when the holdout session finishes.
 - **Tests:** 3 unit tests (verifier family switch, behavior test off asks every candidate and never calls the judge, holdout gate rejects a missing record and an edited file).
 - **Spend:** $0.
+
+## Phase 5 — measurement (7 Dec 2026; free parts run)
+
+- **Shipped:** seeded-bug campaign runner (`python -m appbuilder.evals_bugs`), 8 rule-based bugs across the brief's classes, a folder and format for the user's hand-written bugs, a model-written bug generator (`--generate`, pending go-ahead), clean-app false-positive and flake runs, the claim–evidence gap metric (`python -m appbuilder.evals_claims`; reply text is now in traces), and the intent eval from Phase 2.
+- **Number:** **8/8 seeded bugs detected, 0/3 clean runs falsely flagged**, $0 (deterministic pipeline). The first run was 7/8.
+- **Decision (F26):** a negative assertion ("no error appears") must first wait for the request that would cause the error and check its status — the miss was a check that asserted absence before the server had answered. The template check and the check author's rules now require it. Without the campaign this would have been invisible: the check was green.
+- **Also learned:** a broken migration slipped past the static migration check and was caught only by behavior (idea: a schema-vs-migration drift check).
+- **Spend:** $0.

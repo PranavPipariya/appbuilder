@@ -109,3 +109,5 @@ Model spend: **$0.024** (spikes 1, 8, 14). Everything else ran on the scripted m
 - **F24. `RunReport.format_for_agent()` must expose full 40-char `git_sha` and `workspace_hash`, and `VerdictRecorder` should normalize valid prefixes without masking mismatches.** Truncating SHAs to 12 chars caused verbatim-copied `Verdict` SHAs to fail strict equality checks in `DoneGate` Condition 1.
 - **F25. `DoneGate` must latch turn-start approved state (`_turn_had_approved`) and dirty working tree (`dirty_files()`), and check-ID parsing must handle hyphenated suffixes (`AC-01a-a`) and prefer linked/`AC-*` IDs over `I-*` IDs.** Because `VerdictRecorder` promotes `approved` → `done` before the orchestrator's final no-tool-call message, checking only current `approved` entries skipped the final gate evaluation when no files changed during a verify-only turn.
 
+
+- **F26. Absence assertions race the server.** `expect(errorText).toHaveCount(0)` right after a click passes before the response arrives, so a server error goes unnoticed. Wait for the triggering request and assert its status first. Found by the seeded-bug campaign (7/8 → 8/8 after the fix).

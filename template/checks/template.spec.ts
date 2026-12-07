@@ -76,7 +76,11 @@ test("whitespace-only input is handled without a server error (found by the expl
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.getByTestId("note-input").fill("   ");
+  // Wait for the server's answer before asserting that nothing went wrong; an absence check made
+  // right after the click passes before the response arrives.
+  const posted = page.waitForResponse((r) => r.request().method() === "POST");
   await page.getByTestId("note-submit").click();
+  expect((await posted).status()).toBeLessThan(500);
   await expect(page.getByTestId("notes-empty")).toBeVisible();
   await expect(page.getByText("This page couldn")).toHaveCount(0);
   expect(errors).toEqual([]);

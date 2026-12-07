@@ -399,6 +399,9 @@ any application code is built.
    - After signing up, wait for the auth redirect to complete (`await page.waitForURL((u) => !u.pathname.includes("/sign-up"))`)
      and navigate to the feature route if needed (unless the contract specifies an exact post-auth redirect URL).
    - Use `test.describe.configure({ mode: "serial" })` when tests in one file build on earlier records.
+   - Before asserting that something does NOT happen (no error text, no element, no row), first wait for the
+     request that would cause it (`const r = page.waitForResponse(...)`; click; `await r`) and assert its status
+     is below 500. An absence check made right after a click passes before the server has answered.
 5. **Hidden variants (§6.3):** also write `/hidden/variants.spec.ts` with ONE variant for each behavioral or
    state check, testing the SAME behavior with DIFFERENT data: titles with apostrophes/quotes/unicode/emoji,
    very long or boundary values, a different ordering, a second record. Title each test with the visible

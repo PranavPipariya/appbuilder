@@ -1,0 +1,193 @@
+{
+  "label": "template",
+  "app": "template",
+  "summary": {
+    "bugs": 8,
+    "detected": 7,
+    "detection_rate": 0.875,
+    "by_class": {
+      "missing_authz": {
+        "n": 1,
+        "detected": 1
+      },
+      "not_persisted": {
+        "n": 1,
+        "detected": 1
+      },
+      "mocked_data": {
+        "n": 1,
+        "detected": 1
+      },
+      "removed_handler": {
+        "n": 1,
+        "detected": 1
+      },
+      "api_auth_removed": {
+        "n": 1,
+        "detected": 1
+      },
+      "broken_migration": {
+        "n": 1,
+        "detected": 1
+      },
+      "input_crash": {
+        "n": 1,
+        "detected": 0
+      },
+      "missing_redirect": {
+        "n": 1,
+        "detected": 1
+      }
+    },
+    "clean_runs": 3,
+    "false_positives": 0,
+    "false_positive_rate": 0.0,
+    "layer_hits": {
+      "e2e": 7,
+      "coverage": 4,
+      "static.typecheck": 1,
+      "static.build": 1,
+      "boot/runtime": 1
+    },
+    "checks": [
+      "AC-01a",
+      "AC-02n",
+      "AC-03n",
+      "AC-04n",
+      "AC-05a"
+    ]
+  },
+  "rows": [
+    {
+      "kind": "clean",
+      "id": "clean-1",
+      "class": "clean",
+      "description": "unmodified app",
+      "applied": true,
+      "detected": false,
+      "caught_by": [],
+      "seconds": 68
+    },
+    {
+      "kind": "clean",
+      "id": "clean-2",
+      "class": "clean",
+      "description": "unmodified app",
+      "applied": true,
+      "detected": false,
+      "caught_by": [],
+      "seconds": 78
+    },
+    {
+      "kind": "clean",
+      "id": "clean-3",
+      "class": "clean",
+      "description": "unmodified app",
+      "applied": true,
+      "detected": false,
+      "caught_by": [],
+      "seconds": 94
+    },
+    {
+      "kind": "bug",
+      "id": "bug-01",
+      "class": "missing_authz",
+      "description": "List shows every user's notes (owner filter removed)",
+      "applied": true,
+      "detected": true,
+      "caught_by": [
+        "e2e:AC-02n,AC-03n,AC-04n,AC-05a"
+      ],
+      "seconds": 97
+    },
+    {
+      "kind": "bug",
+      "id": "bug-02",
+      "class": "not_persisted",
+      "description": "Create returns a fake row without writing to the database",
+      "applied": true,
+      "detected": true,
+      "caught_by": [
+        "e2e:AC-01a,AC-02n,AC-03n,AC-04n,AC-05a",
+        "coverage"
+      ],
+      "seconds": 83
+    },
+    {
+      "kind": "bug",
+      "id": "bug-03",
+      "class": "mocked_data",
+      "description": "List returns hardcoded sample notes",
+      "applied": true,
+      "detected": true,
+      "caught_by": [
+        "e2e:AC-01a,AC-02n,AC-03n,AC-04n,AC-05a",
+        "coverage"
+      ],
+      "seconds": 193
+    },
+    {
+      "kind": "bug",
+      "id": "bug-04",
+      "class": "removed_handler",
+      "description": "The add-note form no longer submits anything",
+      "applied": true,
+      "detected": true,
+      "caught_by": [
+        "e2e:AC-01a,AC-02n,AC-03n,AC-04n,AC-05a",
+        "coverage"
+      ],
+      "seconds": 74
+    },
+    {
+      "kind": "bug",
+      "id": "bug-05",
+      "class": "api_auth_removed",
+      "description": "GET /api/notes returns all notes without a session",
+      "applied": true,
+      "detected": true,
+      "caught_by": [
+        "e2e:AC-02n,AC-03n,AC-04n,AC-05a"
+      ],
+      "seconds": 57
+    },
+    {
+      "kind": "bug",
+      "id": "bug-06",
+      "class": "broken_migration",
+      "description": "Migration creates the column under a different name than the schema expects",
+      "applied": true,
+      "detected": true,
+      "caught_by": [
+        "e2e:AC-01a,AC-02n,AC-03n,AC-04n,AC-05a",
+        "coverage"
+      ],
+      "seconds": 87
+    },
+    {
+      "kind": "bug",
+      "id": "bug-07",
+      "class": "input_crash",
+      "description": "Server action validation throws on bad input (500 page)",
+      "applied": true,
+      "detected": false,
+      "caught_by": [],
+      "seconds": 76
+    },
+    {
+      "kind": "bug",
+      "id": "bug-08",
+      "class": "missing_redirect",
+      "description": "Signed-out visitors see an empty notes page instead of being sent to sign in",
+      "applied": true,
+      "detected": true,
+      "caught_by": [
+        "static.typecheck",
+        "static.build",
+        "boot/runtime",
+        "e2e:AC-03n,AC-04n,AC-05a"
+      ],
+      "seconds": 62
+    }
+  ]
+}
