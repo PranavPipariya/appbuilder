@@ -146,6 +146,9 @@ class TraceMiddleware(AgentMiddleware):
             if ai is not None:
                 ev.update(_usage(ai))
                 ev["tool_calls"] = [tc["name"] for tc in ai.tool_calls]
+                text = ai.content if isinstance(ai.content, str) else "".join(b.get("text", "") for b in ai.content if isinstance(b, dict))
+                if text.strip():
+                    ev["text_head"] = text.strip()[:300]  # for the claim–evidence gap metric (§6.12)
         self.tracer.write(ev)
 
     def wrap_model_call(self, request, handler):

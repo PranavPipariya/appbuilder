@@ -146,12 +146,72 @@ def run_campaign(bug_files: list[Path], clean_runs: int, label: str) -> dict:
     return {"label": label, "app": "template", "summary": summary, "rows": rows}
 
 
+GEN_PROMPT = """You write realistic bugs into a working Next.js + Drizzle + Better Auth app, the kind an AI
+builder actually makes, to test a verifier. One bug per item, across these classes: missing_authz,
+not_persisted, mocked_data, removed_handler, swapped_route_or_redirect, broken_migration,
+input_crash, leaky_api, wrong_query. Each bug is 1-2 exact find/replace edits: `find` must be copied
+character-for-character from the file shown (it must occur exactly once), `replace` is the buggy
+version. Make bugs subtle and plausible (an AI that "simplified" something), not syntax errors."""
+
+
+def generate(n: int) -> list[Path]:
+    """Model-written mutants (brief §6.12: closer to real bugs than rule-based ones). Costs money."""
+    import asyncio
+    from langchain.agents import create_agent
+    from langchain.agents.structured_output import ToolStrategy
+    from pydantic import BaseModel
+    from .config import Settings
+    from .models import role_stack
+    from .trace import Tracer
+
+    class Edit(BaseModel):
+        file: str
+        find: str
+        replace: str
+
+    class Bug(BaseModel):
+        cls: str
+        description: str
+        edits: list[Edit]
+
+    class Bugs(BaseModel):
+        bugs: list[Bug]
+
+    app = TEMPLATE_DIR / "app"
+    files = ["src/server/notes.ts", "src/app/api/notes/route.ts", "src/app/notes/page.tsx", "src/lib/session.ts",
+             "src/lib/auth.ts", "src/db/schema.ts", "drizzle/0000_init.sql", "src/app/(auth)/auth-form.tsx"]
+    payload = {f: (app / f).read_text() for f in files}
+    out_dir = BUGS_DIR / "generated"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tracer = Tracer(harness_dir=out_dir, phase="eval-bugs")
+    m, mw = role_stack("intent", Settings.load(), tracer)
+    agent = create_agent(model=m, tools=[], middleware=mw, system_prompt=GEN_PROMPT, response_format=ToolStrategy(Bugs))
+    res: Bugs = asyncio.run(agent.ainvoke({"messages": [{"role": "user", "content": f"Write {n} bugs.\n" + json.dumps(payload)}]}))["structured_response"]
+    written = []
+    start = len(list(out_dir.glob("gen-*.json")))
+    for b in res.bugs:
+        if not all(e.file in payload and payload[e.file].count(e.find) == 1 and e.find != e.replace for e in b.edits):
+            continue  # only bugs that apply exactly
+        bid = f"gen-{start + len(written) + 1:02d}"
+        path = out_dir / f"{bid}.json"
+        path.write_text(json.dumps({"id": bid, "class": b.cls, "description": b.description, "source": "model",
+                                    "model": Settings.load().for_role("intent").model,
+                                    "edits": [e.model_dump() for e in b.edits]}, indent=2) + "\n")
+        written.append(path)
+    print(f"generated {len(written)} applicable bugs of {len(res.bugs)} proposed · ${tracer.run_cost():.4f}")
+    return written
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--set", default="template", choices=["template", "user", "generated"])
     ap.add_argument("--only")
     ap.add_argument("--clean-runs", type=int, default=3)
+    ap.add_argument("--generate", type=int, default=0, help="write N model-generated bugs to evals/bugs/generated (costs money)")
     args = ap.parse_args()
+    if args.generate:
+        generate(args.generate)
+        return 0
     files = sorted((BUGS_DIR / args.set).glob("*.json"))
     if args.only:
         files = [f for f in files if f.stem in args.only.split(",")]

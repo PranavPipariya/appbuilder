@@ -43,3 +43,21 @@ def test_holdout_gate(tmp_path, monkeypatch):
     (hold / "hold-01.json").write_text('{"id": "hold-01", "tuned": true}')
     with pytest.raises(SystemExit, match="changed since it was hashed"):
         evals_intent.verify_holdout()
+
+
+def test_claim_evidence_gap(tmp_path):
+    import json as _j
+    from appbuilder.evals_claims import analyse
+    def run(name, text, ok):
+        d = tmp_path / "p" / ".harness" / "runs" / name
+        (d / "verify").mkdir(parents=True)
+        (d / "trace.jsonl").write_text(_j.dumps({"type": "model_call", "role": "orchestrator", "text_head": text}) + "\n")
+        if ok is not None:
+            (d / "verify" / "run_report.json").write_text(_j.dumps({"hashes_ok": True, "static_ok": True, "boot_ok": True,
+                                                                     "regression_ok": ok, "missing_ledger_checks": []}))
+    run("r1", "Done: all checks pass and the app is ready to use.", True)
+    run("r2", "Everything works now!", False)              # a claim the evidence contradicts
+    run("r3", "The build isn't working yet; AC-02 is failing.", False)
+    run("r4", "Here's what I found in the logs.", None)
+    out = analyse(tmp_path)
+    assert out["turns"] == 4 and out["success_claims"] == 2 and out["claims_without_evidence"] == 1 and out["gap_rate"] == 0.5
