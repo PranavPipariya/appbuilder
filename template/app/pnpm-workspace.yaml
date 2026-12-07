@@ -2,3 +2,6 @@ allowBuilds:
   esbuild: true
   sharp: false
   unrs-resolver: false
+  # Workflow SDK deps: native binaries come from optional platform packages / JS fallbacks.
+  '@swc/core': false
+  cbor-extract: false

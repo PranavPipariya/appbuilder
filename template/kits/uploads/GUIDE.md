@@ -14,7 +14,9 @@ Rules:
 // src/lib/storage.ts
 import { S3Client, PutObjectCommand, GetObjectCommand, CreateBucketCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+// WHEN_REQUIRED: the SDK otherwise adds checksum params to presigned URLs that S3-compatible stores reject.
 const cfg = { region: process.env.S3_REGION ?? "us-east-1", forcePathStyle: true,
+  requestChecksumCalculation: "WHEN_REQUIRED" as const, responseChecksumValidation: "WHEN_REQUIRED" as const,
   credentials: { accessKeyId: process.env.S3_ACCESS_KEY_ID!, secretAccessKey: process.env.S3_SECRET_ACCESS_KEY! } };
 const internal = new S3Client({ ...cfg, endpoint: process.env.S3_ENDPOINT });
 const publicSigner = new S3Client({ ...cfg, endpoint: process.env.S3_PUBLIC_ENDPOINT ?? process.env.S3_ENDPOINT });

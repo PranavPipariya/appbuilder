@@ -111,3 +111,5 @@ Model spend: **$0.024** (spikes 1, 8, 14). Everything else ran on the scripted m
 
 
 - **F26. Absence assertions race the server.** `expect(errorText).toHaveCount(0)` right after a click passes before the response arrives, so a server error goes unnoticed. Wait for the triggering request and assert its status first. Found by the seeded-bug campaign (7/8 → 8/8 after the fix).
+- **F27. AWS SDK v3 adds checksum parameters to presigned uploads by default**; S3-compatible stores reject them (400). Set `requestChecksumCalculation` / `responseChecksumValidation` to `"WHEN_REQUIRED"`.
+- **F28. Route segment config (`export const dynamic`, `revalidate`) is a compile error under Cache Components.** Route handlers that read the request are dynamic already; use `await connection()` otherwise. Found by the realtime kit's live check; now a builder rule.

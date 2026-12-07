@@ -78,6 +78,9 @@ under `/app/`.
      ignore it); bad input — empty, whitespace-only, too long — must NEVER throw into a 500 page.
    - Forms MUST use `method="post"` (or Next.js Server Actions). Never use native GET forms for
      mutations or auth, and NEVER put credentials, passwords, or secrets in URLs.
+   - Never use route segment config (`export const dynamic`, `revalidate`, `fetchCache`): Cache Components
+     rejects it at compile time. A route handler that reads the request is already dynamic; otherwise call
+     `await connection()` from "next/server" before reading the database.
    - Respect Next.js 16 Cache Components: wrap dynamic Server Components that read headers,
      cookies, or the database in `<Suspense>`. Keep `allowedDevOrigins: ["web"]` and the
      Tailwind Turbopack rule in `next.config.ts`.

@@ -4,8 +4,8 @@ Packages: `workflow` and `@workflow/world-postgres` (same major version). Env (d
 
 Wiring (once):
 - `next.config.ts`: `import { withWorkflow } from "workflow/next";` and `export default withWorkflow(nextConfig);` — keep `allowedDevOrigins` and the Turbopack rule.
-- `instrumentation.ts` (project root): in `register()`, if `process.env.NEXT_RUNTIME !== "edge"` and `WORKFLOW_TARGET_WORLD` is the Postgres World, `const { getWorld } = await import("workflow/runtime"); const world = await getWorld(); await world.start?.();` — this process now also runs the workers.
-- Tables: add `"db:workflow": "pnpm dlx --package @workflow/world-postgres bootstrap"` and run it after `pnpm db:migrate` (idempotent; also on every deploy).
+- `src/instrumentation.ts` (inside `src/`, since the app uses a src directory): in `register()`, if `process.env.NEXT_RUNTIME !== "edge"` and `WORKFLOW_TARGET_WORLD` is the Postgres World, `const { getWorld } = await import("workflow/runtime"); const world = await getWorld(); await world.start?.();` — this process now also runs the workers.
+- Tables: add `"db:workflow": "bootstrap"` to package.json scripts (the binary ships with `@workflow/world-postgres`; no download) and run `pnpm db:workflow` after `pnpm db:migrate` (idempotent; also on every deploy).
 - If a `proxy.ts` exists, its matcher must exclude `.well-known/workflow/`.
 
 Writing workflows:

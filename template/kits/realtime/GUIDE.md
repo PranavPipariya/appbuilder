@@ -7,8 +7,8 @@ Rules:
 - Vercel: each connection ends at the function's max duration — the reconnect + refetch rule covers it.
 
 ```ts
-// src/app/api/events/route.ts (shape)
-export const dynamic = "force-dynamic";
+// src/app/api/events/route.ts (shape). No `export const dynamic`: Cache Components rejects route segment
+// config; a handler that reads the request is dynamic already (use `await connection()` otherwise).
 export async function GET(req: Request) {
   const session = await getSession(); if (!session) return new Response("unauthorized", { status: 401 });
   const client = new Client({ connectionString: process.env.DATABASE_URL }); await client.connect(); await client.query("LISTEN app_events");

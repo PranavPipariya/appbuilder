@@ -66,11 +66,14 @@ One entry per phase: what shipped, the decision and the number for the daily dis
 - **Not verified:** no Fly/Vercel/Neon accounts yet, so no real deploy has run. Vercel flags were checked against the installed CLI (46.0.0); Fly and Neon commands follow their documented interfaces and may need adjusting on first contact.
 - **Spend:** $0.
 
-## Phase 9 — power features (7 Dec 2026; kits written, live service checks pending the image rebuild)
+## Phase 9 — power features (7 Dec 2026)
 
 - **Shipped:** six opt-in kits in `template/kits/` (uploads via S3/SeaweedFS with presigned URLs and owner-keyed objects; email via SMTP/Mailpit; background jobs via the Workflow SDK + Postgres World — facts taken from its current docs: no standalone worker, the app process runs workers via `instrumentation.ts`, not usable on Vercel, unauthenticated flow endpoint must be restricted at the edge; realtime via SSE + Postgres LISTEN/NOTIFY with reconnect-and-refetch; Stripe test-mode payments granted only by a verified, idempotent webhook; third-party APIs with sandbox-or-deferred). Each kit = code pattern + rules + the §6.10 verification recipe. `kits.py` switches a kit on only when an approved ledger entry names the feature, appends its guide to the project memory read by the builder and the check author, and enables its compose profile (`s3`, `mailpit`, `stripe` services; env for all kits).
 - **Tests:** 2 unit tests — detection doesn't fire on "sign up with email and password" or "resets at local midnight"; enabling is idempotent and sets profiles/env.
-- **Pending:** adding the kits' npm packages to the template image and a live Docker check of each service (waits for the seeded-bug campaign, which uses the current image).
+- **Packages:** `@aws-sdk/client-s3` + `s3-request-presigner` 3.1185.0, `nodemailer` 10.6.3, `stripe` 23.2.0, `workflow` 5.9.0 + `@workflow/world-postgres` 5.5.3 (each ≥2 days old); `@swc/core` and `cbor-extract` install scripts recorded as denied (native binaries come from optional platform packages) and the jobs check proves that works.
+- **Live checks** (`tests/integration_phase9.py`, `tests/integration_realtime.py`, no model calls): uploads (presigned PUT/GET through SeaweedFS from the host, bytes match), email (Mailpit captures the message with the right recipient), jobs (Workflow SDK wired as the guide says; `bootstrap` creates the tables; a two-step workflow started from a route runs in the app process and returns `{"result": 20}`), realtime (NOTIFY → SSE to two clients; one keeps receiving while the other is disconnected; the reconnecting client converges by refetching). **4/4 kits that can run locally pass.** Payments needs a Stripe test key; third-party is guidance.
+- **Two kit guides were wrong until the live check (F27, F28):** the S3 guide needed `requestChecksumCalculation: "WHEN_REQUIRED"` (the SDK's default checksum params get presigned uploads rejected by S3-compatible stores), and the realtime guide used `export const dynamic`, which Next 16 rejects under Cache Components — every generated realtime app would have failed to compile. Both fixed; the second is now a builder rule.
+- **Spend:** $0.
 
 ## Phase 10 — repo import (7 Dec 2026)
 
