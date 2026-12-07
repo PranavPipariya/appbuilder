@@ -142,7 +142,9 @@ background jobs, realtime, uploads, Stripe test-mode payments, email). Your job 
 what they actually want, and make every decision visible. You never write code.
 
 Produce an IntentDraft:
-- `stated`: only what the user actually said, rewritten as testable statements.
+- `stated`: only what the user actually said, rewritten as testable statements. Never list the
+  platform or stack (Next.js, Postgres, "a full-stack web app") as a requirement: the user didn't
+  say it and it isn't testable behavior.
 - `candidates`: every OPEN decision a careful builder would face that the user didn't settle.
   Think about: who the users are and how they get accounts; who can see/edit what (tenancy,
   sharing); the core data model; what each named feature means precisely (rules, limits,
@@ -316,7 +318,7 @@ class PlanCard:
         for c in self.result.out_of_scope:
             richest = max(c.options, key=lambda o: len(o.implies))
             out.append(Extra(title=c.topic.capitalize(), statement=f"{richest.label}. " + " ".join(richest.implies),
-                             why=c.question))
+                             why=f"not part of your request; adds: {richest.label}"))
         return out
 
     def assumptions(self) -> list[Assumption]:

@@ -20,13 +20,16 @@ from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.patch_stdout import patch_stdout
 from rich.console import Console
 from rich.markdown import Markdown
+from rich.markup import escape as E
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
 from .config import Profile, Settings
+from .intent import apply_plan, draft_intent, run_plan
 from .ledger import Ledger
 from .orchestrator import SteeringQueue, build_orchestrator
+from .plancard import TerminalAnswerer
 from .redact import REDACTOR
 from .stack import Stack, StackError
 from .supervise import Supervisor
@@ -43,7 +46,7 @@ from .workspace import Project
 ACCENT = "#8B5CF6"
 THREAD = {"configurable": {"thread_id": "main"}, "recursion_limit": 500}
 LATER = {
-    "/plan": 2, "/decisions": 6, "/deploy": 8,
+    "/decisions": 6, "/deploy": 8,
 }
 HELP = [
     ("/status", "project, services, ledger summary, git head"),
@@ -54,7 +57,7 @@ HELP = [
     ("/cost", "spend this turn, by role, and by phase"),
     ("/profile", "change how the harness talks to you"),
     ("/settings", "show settings; `/settings cap 3`, `/settings timeout 30|off`, `/settings model <role> <id>`"),
-    ("/plan", "plan card (Phase 2)"),
+    ("/plan <request>", "plan a new feature with a plan card; /plan alone shows the approved plan"),
     ("/decisions", "decision report (Phase 6)"),
     ("/deploy", "preview → approval → production (Phase 8)"),
     ("/quit", "leave; the project and its history are kept (`appbuilder resume <name>`)"),
@@ -110,6 +113,7 @@ class Session:
         self._subagent_names: dict[str, str] = {}
         self._pending_subagents: deque[str] = deque()
         self._last_subagent_role: str = "subagent"
+        self._history: list[str] = []
         self.tracer.on_event(self._on_trace)
         kb = KeyBindings()
 
@@ -176,7 +180,7 @@ class Session:
 
     async def ask(self, prompt: str) -> str:
         """Ask the user from inside a run; the main prompt answers it."""
-        self.console.print(Text.from_markup(f"[bold {ACCENT}]?[/] {prompt}"))
+        self.console.print(Text.from_markup(f"[bold {ACCENT}]?[/] {E(prompt)}"))
         self.question = asyncio.get_running_loop().create_future()
         try:
             return await self.question
@@ -200,7 +204,7 @@ class Session:
                 else:
                     self.console.print(f"[yellow]⚠[/] stack healthy, but preview withheld:\n{boot.summary()}")
             except StackError as e:
-                self.console.print(f"[red]✗ stack failed to start[/]\n{REDACTOR.text(str(e))[-1500:]}")
+                self.console.print(f"[red]✗ stack failed to start[/]\n{E(REDACTOR.text(str(e))[-1500:])}")
         try:
             async with AsyncSqliteSaver.from_conn_string(str(self.project.checkpoint_db)) as cp:
                 self.agent = await build_orchestrator(
@@ -248,11 +252,68 @@ class Session:
                 self.steering.push(text)
                 self.console.print(Text.from_markup("[dim]↳ queued; applied at the next safe point[/]"))
                 continue
-            self.task = asyncio.create_task(self.run_turn(text))
+            if not self.ledger.by_status("approved", "done"):
+                # Nothing approved yet: every request goes through Plan mode first (brief §5.2).
+                self.task = asyncio.create_task(self.plan_turn(text))
+            else:
+                self.task = asyncio.create_task(self.run_turn(text))
         if self.task and not self.task.done():
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
         self.console.print(f"[dim]Saved. Resume with: appbuilder resume {self.project.slug}[/]")
+
+    # ---- plan mode
+    def provide_app_secret(self, name: str, value: str) -> None:
+        """A third-party key the user pasted during planning: kept in the project's private secrets file."""
+        path = self.project.harness / "secrets.env"
+        lines = [l for l in path.read_text().splitlines() if not l.startswith(f"{name}=")]
+        path.write_text("\n".join([*lines, f"{name}={value}"]) + "\n")
+        path.chmod(0o600)
+        REDACTOR.add(name, value)
+
+    async def plan_turn(self, request: str) -> None:
+        """Plan mode: intent stage → questions → plan card → approval → ledger + contract → build."""
+        self.tracer.new_run()
+        self.tracer.phase = "plan"
+        self.phase = "plan"
+        self.run_started = time.time()
+        self.activity = "intent drafting"
+        approved = False
+        try:
+            self.console.print(Text.from_markup(f"[{ACCENT}]◆ plan mode[/] [dim]— nothing is built until you approve[/]"))
+            result = await draft_intent(request, settings=self.settings, tracer=self.tracer, profile=self.profile,
+                                        ledger=self.ledger, history=self._history[-6:])
+            asked = sum(len(r) for r in result.rounds)
+            self.console.print(Text.from_markup(
+                f"[dim]{len(result.draft.candidates)} open decisions → behavior test: {asked} worth asking, "
+                f"{len(result.folded)} recorded as assumptions, {len(result.out_of_scope)} offered as optional extras[/]"))
+            self.activity = "waiting for you"
+            card, review = await run_plan(result, TerminalAnswerer(self))
+            if not review.approved:
+                self.console.print("[dim]Plan discarded; nothing was built or recorded.[/]")
+                return
+            made = await asyncio.to_thread(apply_plan, self.ledger, card, review, self.project.harness / "acceptance")
+            self._history.append(request)
+            self.tracer.write({"type": "plan", "role": "intent", "candidates": len(result.draft.candidates), "asked": asked,
+                               "assumed": len(result.folded), "extras_offered": len(card.extras()),
+                               "approved": len(made.get("approved", [])), "rejected": len(made.get("rejected", [])),
+                               "deferred": len(made.get("deferred", []))})
+            self.console.print(Text.from_markup(
+                f"[green]✓ plan approved[/] · ledger {self.ledger.summary()} · contract frozen at checks time"))
+            approved = True
+        except asyncio.CancelledError:
+            self.console.print("[yellow]■ planning interrupted; nothing was recorded[/]")
+        except Exception as e:
+            self.console.print(f"[red]✗ planning failed: {type(e).__name__}: {E(REDACTOR.text(str(e))[:500])}[/]")
+            self.tracer.write({"type": "turn_error", "role": "intent", "error": f"{type(e).__name__}: {e}"})
+        finally:
+            self.tracer.phase = "build"
+            self.phase = "build"
+            self.console.print(Text.from_markup(f"[dim]  ${self.tracer.run_cost():.4f} planning · {time.time() - self.run_started:.0f}s[/]"))
+            self.activity = "idle"
+        if approved:
+            await self.run_turn(f"The plan is approved (ledger v{self.ledger.version}). Build it: author the checks first, "
+                                "then build, then verify until the gate passes.")
 
     # ---- one turn
     async def run_turn(self, text: str) -> None:
@@ -283,7 +344,7 @@ class Session:
         except BudgetExceeded as e:
             self.console.print(f"[yellow]■ {e}[/] Raise it with [bold]/settings cap <dollars>[/].")
         except Exception as e:  # never lose the session to one failed turn
-            self.console.print(f"[red]✗ {type(e).__name__}: {REDACTOR.text(str(e))[:600]}[/]")
+            self.console.print(f"[red]✗ {type(e).__name__}: {E(REDACTOR.text(str(e))[:600])}[/]")
             self.tracer.write({"type": "turn_error", "role": "orchestrator", "error": f"{type(e).__name__}: {e}"})
         finally:
             if completed:
@@ -346,13 +407,13 @@ class Session:
                 self.console.print(Markdown(REDACTOR.text(text)))
             for tc in m.tool_calls:
                 args = json.dumps(tc.get("args", {}), default=str)
-                self.console.print(Text.from_markup(f"{tag}[{ACCENT}]⏺[/] [bold]{tc['name']}[/][dim]({REDACTOR.text(args[:120])}{'…' if len(args) > 120 else ''})[/]"))
+                self.console.print(Text.from_markup(f"{tag}[{ACCENT}]⏺[/] [bold]{E(tc['name'])}[/][dim]({E(REDACTOR.text(args[:120]))}{'…' if len(args) > 120 else ''})[/]"))
         elif isinstance(m, ToolMessage):
             content = m.content if isinstance(m.content, str) else json.dumps(m.content, default=str)
             first = REDACTOR.text(content.strip().splitlines()[0] if content.strip() else "(empty)")
             style = "red" if m.status == "error" else "dim"
             more = len(content.splitlines()) - 1
-            self.console.print(Text.from_markup(f"{indent}  [{style}]⎿ {first[:140]}{f'  (+{more} lines)' if more > 0 else ''}[/]"))
+            self.console.print(Text.from_markup(f"{indent}  [{style}]⎿ {E(first[:140])}{f'  (+{more} lines)' if more > 0 else ''}[/]"))
 
     async def _handle_interrupts(self, interrupts) -> Command:
         resume: dict[str, Any] = {}
@@ -414,6 +475,21 @@ class Session:
                 self.console.print(f"[green]✓[/] {boot.summary()}\npreview: [bold]http://localhost:{self.project.meta['port']}[/]")
             else:
                 self.console.print(f"[yellow]No preview — {boot.summary()}[/]")
+        elif cmd == "/plan":
+            if args:
+                if self.task and not self.task.done():
+                    self.console.print("[dim]Wait for the current run to finish (or press Esc).[/]")
+                else:
+                    self.task = asyncio.create_task(self.plan_turn(text.split(maxsplit=1)[1]))
+            else:
+                cpath = self.project.harness / "acceptance" / "contract.json"
+                if not cpath.exists():
+                    self.console.print("[dim]No approved plan yet. Describe what you want to build, or use /plan <request>.[/]")
+                else:
+                    c = json.loads(cpath.read_text())
+                    self.console.print(Panel(
+                        f"[bold]{c.get('goal', '')}[/]\npages: {', '.join(r['path'] for r in c.get('routes', []))}\n"
+                        f"ledger: {self.ledger.summary()} (use /intent for every entry)", title="approved plan", border_style=ACCENT))
         elif cmd == "/intent":
             self.console.print(Panel(self.ledger.render(include_rejected=True), title=f"intent ledger · {self.ledger.summary()}", border_style=ACCENT))
         elif cmd == "/checks":
