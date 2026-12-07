@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from collections import deque
 from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -24,27 +25,30 @@ from rich.table import Table
 from rich.text import Text
 
 from .config import Profile, Settings
+from .ledger import Ledger
 from .orchestrator import SteeringQueue, build_orchestrator
 from .redact import REDACTOR
 from .stack import Stack, StackError
+from .supervise import Supervisor
 from .trace import BudgetExceeded, BudgetGuard, Tracer
 from .workspace import Project
 
 ACCENT = "#8B5CF6"
 THREAD = {"configurable": {"thread_id": "main"}, "recursion_limit": 500}
 LATER = {
-    "/plan": 2, "/intent": 2, "/checks": 4, "/decisions": 6, "/deploy": 8, "/undo": 3,
+    "/plan": 2, "/checks": 4, "/decisions": 6, "/deploy": 8,
 }
 HELP = [
-    ("/status", "project, services, git head"),
-    ("/preview", "local preview URL (only once the app is healthy)"),
+    ("/status", "project, services, ledger summary, git head"),
+    ("/preview", "run the boot gate and print the local preview URL if it passes"),
+    ("/intent", "show the current intent ledger"),
+    ("/undo", "revert the last turn commit (reversible git revert)"),
     ("/cost", "spend this turn, by role, and by phase"),
     ("/profile", "change how the harness talks to you"),
     ("/settings", "show settings; `/settings cap 3`, `/settings timeout 30|off`, `/settings model <role> <id>`"),
-    ("/plan /intent", "plan card and intent ledger (Phase 2)"),
+    ("/plan", "plan card (Phase 2)"),
     ("/checks", "verification results (Phase 4)"),
     ("/decisions", "decision report (Phase 6)"),
-    ("/undo", "revert the last turn (Phase 3)"),
     ("/deploy", "preview → approval → production (Phase 8)"),
     ("/quit", "leave; the project and its history are kept (`appbuilder resume <name>`)"),
 ]
@@ -70,7 +74,7 @@ async def screen_profile(ps: PromptSession, console: Console) -> Profile:
     else:
         profile = Profile(kind="custom", note=answer[:500])
     profile.save()
-    console.print(f"[dim]Saved. Verification is equally strict either way; this only changes how I talk.[/]\n")
+    console.print("[dim]Saved. Verification is equally strict either way; this only changes how I talk.[/]\n")
     return profile
 
 
@@ -79,14 +83,23 @@ class Session:
         self.project, self.settings, self.profile, self.console = project, settings, profile, console
         self.stack = Stack(project)
         self.tracer = Tracer(harness_dir=project.harness)
+        self.ledger = Ledger(project.harness / "intent")
+        self.supervisor = Supervisor(
+            self.stack,
+            self.tracer,
+            notify=lambda msg: self.console.print(f"[yellow]↻ {REDACTOR.text(msg)}[/]"),
+        )
         self.steering = SteeringQueue()
         self.budget = BudgetGuard(self.tracer, lambda: self.settings.budget_cap_usd)
         self.task: asyncio.Task | None = None
         self.question: asyncio.Future | None = None
         self.activity = "idle"
-        self.phase = "chat"
+        self.phase = "build"
         self.run_started: float | None = None
         self.agent = None
+        self._subagent_names: dict[str, str] = {}
+        self._pending_subagents: deque[str] = deque()
+        self._last_subagent_role: str = "subagent"
         self.tracer.on_event(self._on_trace)
         kb = KeyBindings()
 
@@ -105,19 +118,27 @@ class Session:
 
     # ---- live area
     def _on_trace(self, ev: dict) -> None:
+        role = ev.get("role")
+        if role and role not in ("orchestrator", "harness", "user"):
+            self._last_subagent_role = str(role)
         if ev.get("type") == "model_start":
-            self.activity = f"{ev['role']} thinking"
+            self.activity = f"{role} thinking"
         elif ev.get("type") == "tool_start":
-            self.activity = f"{ev['role']} → {ev['tool']}"
+            self.activity = f"{role} → {ev['tool']}"
         elif ev.get("type") in ("model_call", "tool_call"):
             self.activity = "working"
 
     def _toolbar(self):
         running = self.task is not None and not self.task.done()
         elapsed = f"{time.time() - self.run_started:.0f}s" if running and self.run_started else ""
-        parts = [f"<b>{self.project.slug}</b>", self.phase,
-                 self.activity if running else "ready",
-                 f"${self.tracer.run_cost():.3f} turn", f"${sum(self.tracer.project_cost().values()):.2f} project"]
+        parts = [
+            f"<b>{self.project.slug}</b>",
+            self.phase,
+            f"ledger: {self.ledger.summary()}",
+            self.activity if running else "ready",
+            f"${self.tracer.run_cost():.3f} turn",
+            f"${sum(self.tracer.project_cost().values()):.2f} project",
+        ]
         if elapsed:
             parts.append(elapsed)
         if self.steering.pending:
@@ -141,19 +162,33 @@ class Session:
 
     # ---- main loop
     async def start(self) -> None:
+        self.project.ensure_memory()
         self.console.print(Text.from_markup(f"[bold {ACCENT}]appbuilder[/] · project [bold]{self.project.slug}[/] · {self.project.root}"))
         with self.console.status("bringing the stack up (boot gate before any preview URL)…"):
             try:
                 await asyncio.to_thread(self.stack.up, lambda m: None)
-                self.console.print(f"[green]✓[/] stack healthy · preview [bold]http://localhost:{self.project.meta['port']}[/]")
+                self.supervisor.start()
+                boot = await self.supervisor.gate()
+                if boot.ok:
+                    self.console.print(
+                        f"[green]✓[/] stack healthy · {boot.summary().splitlines()[0]} · "
+                        f"preview [bold]http://localhost:{self.project.meta['port']}[/]"
+                    )
+                else:
+                    self.console.print(f"[yellow]⚠[/] stack healthy, but preview withheld:\n{boot.summary()}")
             except StackError as e:
                 self.console.print(f"[red]✗ stack failed to start[/]\n{REDACTOR.text(str(e))[-1500:]}")
-        async with AsyncSqliteSaver.from_conn_string(str(self.project.checkpoint_db)) as cp:
-            self.agent = await build_orchestrator(self.project, self.stack, self.settings, self.tracer,
-                                                  self.steering, self.budget, self.profile, cp)
-            await self._show_resume_state()
-            with patch_stdout(raw=True):
-                await self._loop()
+        try:
+            async with AsyncSqliteSaver.from_conn_string(str(self.project.checkpoint_db)) as cp:
+                self.agent = await build_orchestrator(
+                    self.project, self.stack, self.supervisor, self.ledger,
+                    self.settings, self.tracer, self.steering, self.budget, self.profile, cp,
+                )
+                await self._show_resume_state()
+                with patch_stdout(raw=True):
+                    await self._loop()
+        finally:
+            await self.supervisor.stop()
 
     async def _show_resume_state(self) -> None:
         state = await self.agent.aget_state(THREAD)
@@ -161,6 +196,8 @@ class Session:
         last = next((m for m in reversed(msgs) if isinstance(m, AIMessage) and isinstance(m.content, str) and m.content.strip()), None)
         if last:
             self.console.print(Panel(Markdown(last.content[:1500]), title="resumed · last reply", border_style="dim"))
+        if self.ledger.entries:
+            self.console.print(Text.from_markup(f"[dim]ledger: {self.ledger.summary()}[/]"))
         if state and state.interrupts:
             self.console.print("[yellow]A run was paused waiting for you; send any message to continue it.[/]")
 
@@ -182,7 +219,7 @@ class Session:
                 continue
             if self.task and not self.task.done():
                 self.steering.push(text)
-                self.console.print(Text.from_markup(f"[dim]↳ queued; applied at the next safe point[/]"))
+                self.console.print(Text.from_markup("[dim]↳ queued; applied at the next safe point[/]"))
                 continue
             self.task = asyncio.create_task(self.run_turn(text))
         if self.task and not self.task.done():
@@ -195,12 +232,18 @@ class Session:
         self.tracer.new_run()
         self.run_started = time.time()
         self.activity = "starting"
+        self._pending_subagents.clear()
+        turn = max(int(self.project.meta.get("turn", 0)), self.ledger.turn) + 1
+        self.ledger.start_turn(turn)
+        self.project.update_meta(turn=turn)
         payload: Any = {"messages": [HumanMessage(content=text)]}
+        completed = False
         try:
             while True:
                 await self._stream(payload)
                 state = await self.agent.aget_state(THREAD)
                 if not state.interrupts:
+                    completed = True
                     break
                 payload = await self._handle_interrupts(state.interrupts)
         except asyncio.CancelledError:
@@ -215,13 +258,29 @@ class Session:
             self.console.print(f"[red]✗ {type(e).__name__}: {REDACTOR.text(str(e))[:600]}[/]")
             self.tracer.write({"type": "turn_error", "role": "orchestrator", "error": f"{type(e).__name__}: {e}"})
         finally:
+            if completed:
+                summary = " ".join(text.strip().splitlines())[:72]
+                sha = await asyncio.to_thread(self.project.commit_turn, f"turn {turn}: {summary}")
+                if sha:
+                    self.console.print(Text.from_markup(f"[dim]  committed turn {turn} ({sha[:8]})[/]"))
             spent = self.tracer.run_cost()
             self.console.print(Text.from_markup(f"[dim]  ${spent:.4f} this turn · {time.time() - self.run_started:.0f}s[/]"))
             self.activity = "idle"
 
+    def _subagent_for_namespace(self, ns: tuple[str, ...]) -> str | None:
+        if not ns:
+            return None
+        key = ns[0]
+        if key not in self._subagent_names:
+            if self._pending_subagents:
+                self._subagent_names[key] = self._pending_subagents.popleft()
+            else:
+                self._subagent_names[key] = self._last_subagent_role
+        return self._subagent_names[key]
+
     async def _stream(self, payload: Any) -> None:
         async for ns, update in self.agent.astream(payload, THREAD, stream_mode="updates", subgraphs=True):
-            who = "" if not ns else "  "
+            sub_name = self._subagent_for_namespace(ns)
             for node, delta in (update or {}).items():
                 if node == "__interrupt__" or not isinstance(delta, dict):
                     continue
@@ -229,18 +288,27 @@ class Session:
                 if not isinstance(msgs, list):
                     continue
                 for m in msgs:
-                    self._render(m, node, who)
+                    if not ns and isinstance(m, AIMessage):
+                        for tc in m.tool_calls:
+                            if tc["name"] == "task":
+                                sub = str((tc.get("args") or {}).get("subagent_type") or "subagent")
+                                self._pending_subagents.append(sub)
+                    self._render(m, node, sub_name)
 
-    def _render(self, m: Any, node: str, indent: str) -> None:
+    def _render(self, m: Any, node: str, sub_name: str | None) -> None:
+        indent = "  " if sub_name else ""
+        tag = f"  [dim]\\[{sub_name}][/] " if sub_name else ""
         if isinstance(m, HumanMessage) and "SteeringQueue" in node:
-            self.console.print(Text.from_markup(f"{indent}[{ACCENT}]↳ steering applied[/]"))
+            self.console.print(Text.from_markup(f"{tag}[{ACCENT}]↳ steering applied[/]"))
         elif isinstance(m, AIMessage):
             text = m.content if isinstance(m.content, str) else "".join(b.get("text", "") for b in m.content if isinstance(b, dict))
             if text.strip():
+                if sub_name:
+                    self.console.print(Text.from_markup(f"  [dim]\\[{sub_name}][/]"))
                 self.console.print(Markdown(REDACTOR.text(text)))
             for tc in m.tool_calls:
                 args = json.dumps(tc.get("args", {}), default=str)
-                self.console.print(Text.from_markup(f"{indent}[{ACCENT}]⏺[/] [bold]{tc['name']}[/][dim]({REDACTOR.text(args[:120])}{'…' if len(args) > 120 else ''})[/]"))
+                self.console.print(Text.from_markup(f"{tag}[{ACCENT}]⏺[/] [bold]{tc['name']}[/][dim]({REDACTOR.text(args[:120])}{'…' if len(args) > 120 else ''})[/]"))
         elif isinstance(m, ToolMessage):
             content = m.content if isinstance(m.content, str) else json.dumps(m.content, default=str)
             first = REDACTOR.text(content.strip().splitlines()[0] if content.strip() else "(empty)")
@@ -252,15 +320,33 @@ class Session:
         resume: dict[str, Any] = {}
         for intr in interrupts:
             value = intr.value
-            if isinstance(value, dict) and value.get("type") == "budget":
-                ans = await self.ask(f"This turn has spent ${value['spent']:.2f} of its ${value['cap']:.2f} cap. "
-                                     "Type a new cap in dollars to continue, or press Enter to stop.")
+            itype = value.get("type") if isinstance(value, dict) else None
+            if itype == "budget":
+                ans = await self.ask(
+                    f"This turn has spent ${value['spent']:.2f} of its ${value['cap']:.2f} cap. "
+                    "Type a new cap in dollars to continue, or press Enter to stop."
+                )
                 try:
                     resume[intr.id] = {"raise_to": float(ans.strip().lstrip("$"))}
                 except ValueError:
                     resume[intr.id] = {"stop": True}
+            elif itype == "command_approval":
+                cmd = REDACTOR.text(str(value.get("command", "")))
+                reason = str(value.get("reason", ""))
+                ans = await self.ask(f"Command approval ({reason}): `{cmd}` — run it? [y/N]")
+                resume[intr.id] = ans.lower().startswith("y")
+            elif itype == "loop":
+                msg = str(value.get("message", "Repeated tool call detected."))
+                tool = str(value.get("tool", "tool"))
+                ans = await self.ask(f"{msg} Allow `{tool}` to run anyway? [y/N]")
+                resume[intr.id] = {"allow": ans.lower().startswith("y")}
+            elif itype == "edit_churn":
+                msg = str(value.get("message", "File edited repeatedly without progress."))
+                path = str(value.get("path", "file"))
+                ans = await self.ask(f"{msg} Allow further edits to `{path}`? [y/N]")
+                resume[intr.id] = {"allow": ans.lower().startswith("y")}
             else:
-                ans = await self.ask(f"Approval needed: {json.dumps(value, default=str)[:400]} — approve? [y/N]")
+                ans = await self.ask(f"Approval needed: {REDACTOR.text(json.dumps(value, default=str)[:400])} — approve? [y/N]")
                 resume[intr.id] = {"decisions": [{"type": "approve" if ans.lower().startswith("y") else "reject"}]}
         return Command(resume=resume)
 
@@ -277,13 +363,28 @@ class Session:
         elif cmd == "/status":
             status = await asyncio.to_thread(self.stack.status)
             head = await asyncio.to_thread(self.project.head)
-            self.console.print(f"project [bold]{self.project.slug}[/] · turn {self.project.meta.get('turn', 0)} · app/ at {head[:8]} · "
-                               + " · ".join(f"{k} {'[green]' if v in ('healthy', 'running') else '[red]'}{v}[/]" for k, v in status.items()))
+            dirty = await asyncio.to_thread(self.project.dirty_files)
+            dirty_note = f" · [yellow]{len(dirty)} dirty[/]" if dirty else ""
+            self.console.print(
+                f"project [bold]{self.project.slug}[/] · turn {self.project.meta.get('turn', 0)} · "
+                f"ledger {self.ledger.summary()} · app/ at {head[:8]}{dirty_note} · "
+                + " · ".join(f"{k} {'[green]' if v in ('healthy', 'running') else '[red]'}{v}[/]" for k, v in status.items())
+            )
         elif cmd == "/preview":
-            if self.stack.health("web") == "healthy":
-                self.console.print(f"preview: [bold]http://localhost:{self.project.meta['port']}[/]")
+            boot = await self.supervisor.gate()
+            if boot.ok:
+                self.console.print(f"[green]✓[/] {boot.summary()}\npreview: [bold]http://localhost:{self.project.meta['port']}[/]")
             else:
-                self.console.print("[yellow]No preview: the app isn't healthy. /status shows why.[/]")
+                self.console.print(f"[yellow]No preview — {boot.summary()}[/]")
+        elif cmd == "/intent":
+            self.console.print(Panel(self.ledger.render(include_rejected=True), title=f"intent ledger · {self.ledger.summary()}", border_style=ACCENT))
+        elif cmd == "/undo":
+            try:
+                reverted_sha, subject, new_head = await asyncio.to_thread(self.project.undo_last_turn)
+                self.supervisor.last_boot = None
+                self.console.print(f"[green]✓[/] reverted {reverted_sha[:8]} ({subject}) → now at {new_head[:8]}")
+            except RuntimeError as e:
+                self.console.print(f"[yellow]{e}[/]")
         elif cmd == "/cost":
             self._print_cost()
         elif cmd == "/profile":

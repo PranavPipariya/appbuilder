@@ -14,10 +14,14 @@ import json
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
+from langchain.agents.middleware import AgentMiddleware
+from langchain_core.messages import HumanMessage
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
+
+from .trace import is_dynamic
 
 Source = Literal["stated", "inferred", "default", "expanded"]
 Status = Literal["proposed", "approved", "deferred", "rejected", "done"]
@@ -319,3 +323,51 @@ def ledger_tools(ledger: Ledger, actor: str, *, allow: tuple[str, ...]) -> list[
         tools.append(StructuredTool.from_function(func=fn, name=name, description=desc, args_schema=schema) if schema
                      else StructuredTool.from_function(func=fn, name=name, description=desc))
     return tools
+
+
+class LedgerInjection(AgentMiddleware):
+    """Injects the current intent ledger as a trailing dynamic message on every model call.
+
+    Placed as a trailing HumanMessage tagged with `appbuilder_dynamic=True` (never appended
+    to the system prompt) so the cached prefix and conversation history survive ledger
+    changes (A#10), and the ledger survives summarization (A#8).
+    """
+
+    def __init__(
+        self,
+        ledger: Ledger,
+        *,
+        contract_path: Path | None = None,
+        extra: Callable[[], str] | None = None,
+    ) -> None:
+        super().__init__()
+        self.ledger = ledger
+        self.contract_path = contract_path
+        self.extra = extra
+
+    @property
+    def name(self) -> str:
+        return "LedgerInjection"
+
+    def _message(self) -> HumanMessage:
+        parts = [self.ledger.render()]
+        if self.contract_path and self.contract_path.is_file():
+            text = self.contract_path.read_text().strip()
+            if text:
+                clipped = text if len(text) <= 4000 else text[:4000] + "\n… (read /acceptance/contract.json for the full contract)"
+                parts.append(f"<ui_contract path=\"/acceptance/contract.json\">\n{clipped}\n</ui_contract>")
+        if self.extra:
+            if chunk := self.extra().strip():
+                parts.append(chunk)
+        return HumanMessage(content="\n\n".join(parts), additional_kwargs={"appbuilder_dynamic": True})
+
+    def _inject(self, request):
+        msgs = [m for m in request.messages if not is_dynamic(m)]
+        msgs.append(self._message())
+        return request.override(messages=msgs)
+
+    def wrap_model_call(self, request, handler):
+        return handler(self._inject(request))
+
+    async def awrap_model_call(self, request, handler):
+        return await handler(self._inject(request))

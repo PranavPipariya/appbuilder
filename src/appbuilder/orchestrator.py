@@ -1,26 +1,30 @@
 """The orchestrator deep agent and the session-level middleware.
 
-Phase 1 scope: the orchestrator can talk, inspect the project (read-only) and the
-running stack. Intent, builder, verifier and the gates arrive in Phases 2-4 and plug
-in here.
+Phase 3 scope: the orchestrator can talk with the user, inspect /app and harness state
+read-only, inspect the running stack (with the boot-gated preview URL), read the intent
+ledger, and delegate all code building, schema migrations, installs and fixes to the
+isolated `builder` subagent. Intent (Phase 2), verifier (Phase 4) and reviewer (Phase 6)
+plug in here as additional subagents and gates.
 """
 
 from __future__ import annotations
 
-import asyncio
 from collections import deque
 from typing import Any
 
 from deepagents import FilesystemPermission, create_deep_agent
 from deepagents.backends import CompositeBackend, FilesystemBackend, StateBackend
 from langchain.agents.middleware import AgentMiddleware
+from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage
-from langchain_core.tools import tool
-from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+from langgraph.checkpoint.base import BaseCheckpointSaver
 
+from .builder import build_builder_subagent
 from .config import Profile, Settings
+from .ledger import Ledger, LedgerInjection, ledger_tools
 from .models import role_stack
 from .stack import Stack
+from .supervise import Supervisor, service_tools
 from .trace import BudgetGuard, Tracer
 from .workspace import Project
 
@@ -29,20 +33,53 @@ The user asks for full-stack web apps; the harness plans them with the user, bui
 sandboxed container, verifies them with checks the builder can't edit, previews them locally,
 and deploys them only when asked.
 
-Right now (Phase 1 of the harness) you can talk with the user, read the project's files under
-/app/ (read-only), and inspect the running stack. You can't change code yet, so don't offer to.
+Your capabilities:
+- Read project files under `/app/` (read-only), `/intent/`, `/acceptance/`, `/runs/`, and `/memory/`.
+- Inspect the running stack (`services_status`, `services_logs`, `services_restart`) and run
+  the boot gate to get a preview URL (`preview_url`).
+- Inspect the intent ledger (`ledger_view`; it is also injected dynamically on every call).
+- Delegate ALL code changes, schema migrations, package installs, builds, and bug fixes to the
+  `builder` subagent via `task(subagent_type="builder", description=...)`. You cannot write
+  files yourself.
 
 Rules:
-- Never claim something works unless a tool result shows it.
+- Only ask the `builder` to build `APPROVED` entries in `<intent_ledger>`. Never build `PROPOSED`
+  or `REJECTED` entries; `DEFERRED` entries get honest, visibly labelled stubs. If the user asks
+  to build something and there are no approved entries in the ledger yet, let them know cleanly.
+- When delegating to `builder`, delegate right away without pre-reading all of `/app/`
+  yourself — `builder` reads the files it needs. Pass a clear task referencing the relevant
+  approved ledger entry IDs and any user instructions or steering.
+- Never claim something works or share a preview URL unless `preview_url()` (the boot gate)
+  shows it passed.
 - Keep answers short. Use plain language for product users, technical detail for developers.
 - If the user sends a message marked as steering while you work, follow it from that point on.
 {profile}"""
+
+P = FilesystemPermission
+ORCHESTRATOR_PERMISSIONS: list[FilesystemPermission] = [
+    P(operations=["read"], paths=["/app/**", "/intent/**", "/acceptance/**", "/runs/**", "/memory/**"]),
+    P(operations=["read", "write"], paths=["/hidden/**"], mode="deny"),
+    P(operations=["write"], paths=["/**"], mode="deny"),
+]
+
+ORCHESTRATOR_IDEMPOTENT_TOOLS = (
+    "services_status",
+    "services_logs",
+    "preview_url",
+    "ledger_view",
+    "read_file",
+    "ls",
+    "glob",
+    "grep",
+)
 
 
 class SteeringQueue(AgentMiddleware):
     """Messages typed while a run is in progress, injected at the next safe point (A#7).
 
     A safe point is just before a model call: never in the middle of a tool call.
+    Shared between the orchestrator and active subagents so steering reaches whichever
+    agent is currently running.
     """
 
     def __init__(self) -> None:
@@ -74,51 +111,60 @@ class SteeringQueue(AgentMiddleware):
         return self._drain()
 
 
-def project_tools(project: Project, stack: Stack) -> list:
-    @tool
-    def services_status() -> dict[str, str]:
-        """Health of the project's containers (db, web, runner)."""
-        return stack.status()
-
-    @tool
-    def service_logs(service: str, tail: int = 60) -> str:
-        """The last `tail` log lines of a service: one of db, web, runner."""
-        if service not in ("db", "web", "runner"):
-            return "Error: service must be one of db, web, runner."
-        text = stack.logs(service, min(max(tail, 1), 300))
-        lines = text.splitlines()
-        return "\n".join(lines[-tail:])
-
-    @tool
-    def preview_url() -> str:
-        """The local preview URL, only if the app is up and healthy."""
-        if stack.health("web") != "healthy":
-            return "The app isn't healthy yet, so there's no preview URL to share."
-        return f"http://localhost:{project.meta['port']}"
-
-    return [services_status, service_logs, preview_url]
-
-
 async def build_orchestrator(
     project: Project,
     stack: Stack,
+    supervisor: Supervisor,
+    ledger: Ledger,
     settings: Settings,
     tracer: Tracer,
     steering: SteeringQueue,
     budget: BudgetGuard,
     profile: Profile | None,
-    checkpointer: AsyncSqliteSaver,
+    checkpointer: BaseCheckpointSaver,
+    *,
+    orchestrator_model: BaseChatModel | None = None,
+    builder_model: BaseChatModel | None = None,
+    post_edit_enabled: bool = True,
+    approve=None,
 ):
-    model, mw = role_stack("orchestrator", settings, tracer, budget=budget,
-                           idempotent_tools=["services_status", "service_logs", "preview_url", "read_file", "ls", "glob", "grep"])
+    project.ensure_memory()
+    model, mw = role_stack(
+        "orchestrator",
+        settings,
+        tracer,
+        budget=budget,
+        idempotent_tools=ORCHESTRATOR_IDEMPOTENT_TOOLS,
+        model_override=orchestrator_model,
+    )
+    builder_bundle = build_builder_subagent(
+        project,
+        stack,
+        supervisor,
+        ledger,
+        settings,
+        tracer,
+        steering,
+        budget,
+        model_override=builder_model,
+        post_edit_enabled=post_edit_enabled,
+        approve=approve,
+    )
     backend = CompositeBackend(
         default=StateBackend(),
-        routes={"/app/": FilesystemBackend(root_dir=project.app, virtual_mode=True)},
+        routes={
+            "/app/": FilesystemBackend(root_dir=project.app, virtual_mode=True),
+            "/intent/": FilesystemBackend(root_dir=project.harness / "intent", virtual_mode=True),
+            "/acceptance/": FilesystemBackend(root_dir=project.harness / "acceptance", virtual_mode=True),
+            "/hidden/": FilesystemBackend(root_dir=project.harness / "hidden", virtual_mode=True),
+            "/runs/": FilesystemBackend(root_dir=project.harness / "runs", virtual_mode=True),
+            "/memory/": FilesystemBackend(root_dir=project.harness / "memory", virtual_mode=True),
+        },
     )
-    permissions = [
-        FilesystemPermission(operations=["read"], paths=["/app/**"]),
-        FilesystemPermission(operations=["write"], paths=["/app/**"], mode="deny"),
-    ]
+    ledger_inj = LedgerInjection(
+        ledger,
+        contract_path=project.harness / "acceptance" / "contract.json",
+    )
     profile_line = ""
     if profile:
         profile_line = {
@@ -126,13 +172,18 @@ async def build_orchestrator(
             "product": "\nThe user is a product builder: keep everything in product terms, no jargon.",
             "custom": f"\nHow the user wants to work: {profile.note}",
         }[profile.kind]
+    tools = [
+        *service_tools(supervisor),
+        *ledger_tools(ledger, "orchestrator", allow=("view",)),
+    ]
     return create_deep_agent(
         model=model,
-        tools=project_tools(project, stack),
+        tools=tools,
         system_prompt=ORCHESTRATOR_PROMPT.format(profile=profile_line),
-        middleware=[steering, *mw],
+        middleware=[steering, ledger_inj, *mw],
         backend=backend,
-        permissions=permissions,
+        permissions=ORCHESTRATOR_PERMISSIONS,
+        subagents=[builder_bundle.spec],
         checkpointer=checkpointer,
         name="orchestrator",
     )

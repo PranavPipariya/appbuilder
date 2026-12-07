@@ -19,10 +19,11 @@ import shlex
 import subprocess
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from deepagents.backends import FilesystemBackend
+from deepagents.backends import FilesystemBackend, StateBackend
 from deepagents.backends.protocol import EditResult, ExecuteResponse, SandboxBackendProtocol, WriteResult
 from langgraph.types import interrupt
 
@@ -31,13 +32,14 @@ from .redact import REDACTOR
 
 # ---------------------------------------------------------------- command policy
 
-READ_ONLY = {"sleep", "wait", "ps", "ls", "cat", "head", "tail", "wc", "grep", "rg", "find", "pwd", "echo", "true", "test", "stat", "file", "tree", "du", "diff", "sort", "uniq", "jq"}
+READ_ONLY = {"sleep", "wait", "ps", "ls", "cat", "head", "tail", "wc", "grep", "rg", "find", "pwd", "echo", "true", "test", "stat", "file", "tree", "du", "diff", "sort", "uniq", "jq", "which"}
 LONG_LIVED = re.compile(r"\b(next\s+(dev|start)|pnpm\s+(run\s+)?(dev|start)|npm\s+(run\s+)?(dev|start)|nodemon|tail\s+-f|sleep\s+\d{3,}|watch\b)")
 GIT_READ = {"status", "diff", "log", "show", "ls-files", "blame", "rev-parse"}
 PNPM_INSTALL = {"install", "i", "add", "remove", "rm", "uninstall", "update", "up"}
 PNPM_SCRIPTS_BUILD = {"build", "typecheck", "lint"}
 PNPM_SCRIPTS_MIGRATE = {"db:generate", "db:migrate", "auth:schema"}
 NPX_OK = {"tsc", "eslint", "prettier", "drizzle-kit", "next", "auth"}
+_SAFE_REDIR = re.compile(r"(?:^|\s)(?:[0-9]*>&[0-9]+|&?>\s*/dev/null|[0-9]*>\s*/dev/null)(?=\s|$|[|;&])")
 
 
 @dataclass(frozen=True)
@@ -48,7 +50,8 @@ class Verdict:
 
 
 def _segments(command: str) -> list[str]:
-    parts = re.split(r"\|\||&&|;|\||&", command)
+    cleaned = _SAFE_REDIR.sub(" ", command)
+    parts = re.split(r"\|\||&&|;|\||&", cleaned)
     return [p.strip() for p in parts if p.strip()]
 
 
@@ -74,6 +77,12 @@ def classify(command: str) -> Verdict:
         head, rest = argv[0], argv[1:]
         if head in READ_ONLY or (head == "sed" and "-n" in rest and "-i" not in rest):
             classes.append("read")
+        elif head == "cd":
+            target = rest[0] if rest else "/app"
+            if target == "/app" or target.startswith("/app/") or (not target.startswith(("/", "..")) and ".." not in Path(target).parts):
+                classes.append("read")
+            else:
+                return Verdict("deny", reason="Changing directory outside /app is not allowed.")
         elif head == "git":
             if rest and rest[0] in GIT_READ:
                 classes.append("read")
@@ -90,7 +99,9 @@ def classify(command: str) -> Verdict:
             elif script in PNPM_SCRIPTS_MIGRATE:
                 classes.append("migrate")
             elif sub in ("exec",) and len(rest) > 1 and rest[1] in NPX_OK:
-                classes.append("build")
+                classes.append("migrate" if rest[1] == "drizzle-kit" else "build")
+            elif sub in NPX_OK:
+                classes.append("migrate" if sub == "drizzle-kit" else "build")
             elif sub in ("dlx",):
                 return Verdict("approve", reason="pnpm dlx downloads and runs a package")
             else:
@@ -164,17 +175,21 @@ def shape(output: str, exit_code: int, log_ref: str, limit: int = 4000) -> str:
 class DockerSandbox(FilesystemBackend, SandboxBackendProtocol):
     """Files via app/ on the host; commands via `docker exec` in the web container."""
 
-    def __init__(self, app_dir: Path, container: str, logs_dir: Path, *, default_timeout: int = 300,
+    def __init__(self, app_dir: Path, container: str, logs_dir: Path | Callable[[], Path], *, default_timeout: int = 300,
                  approve=None) -> None:
         super().__init__(root_dir=app_dir, virtual_mode=True)
         self.app_dir = app_dir
         self.container = container
-        self.logs_dir = logs_dir
+        self._logs_dir = logs_dir
         self.default_timeout = default_timeout
         self._approve = approve or (lambda command, reason: bool(interrupt({"type": "command_approval", "command": command, "reason": reason})))
         self._read_hashes: dict[str, str] = {}
         self._lock = threading.Lock()
         self._seq = 0
+
+    @property
+    def logs_dir(self) -> Path:
+        return self._logs_dir() if callable(self._logs_dir) else self._logs_dir
 
     @property
     def id(self) -> str:
@@ -260,10 +275,11 @@ class DockerSandbox(FilesystemBackend, SandboxBackendProtocol):
         pidfile = f"/tmp/exec-{tag}.pid"
         inner = f"echo $$ > {pidfile}; exec bash -lc {shlex.quote(command)}"
         argv = ["docker", "exec", "-w", "/app", self.container, "setsid", "-w", "bash", "-c", inner]
-        self.logs_dir.mkdir(parents=True, exist_ok=True)
+        logs_dir = self.logs_dir
+        logs_dir.mkdir(parents=True, exist_ok=True)
         slug = re.sub(r"[^a-z0-9]+", "-", command.lower())[:40].strip("-")
-        log_path = self.logs_dir / f"{seq:03d}-{slug}.log"
-        log_ref = f"/runs/{self.logs_dir.parent.name}/exec/{log_path.name}"
+        log_path = logs_dir / f"{seq:03d}-{slug}.log"
+        log_ref = f"/runs/{logs_dir.parent.name}/exec/{log_path.name}"
         kill_group = ["docker", "exec", self.container, "bash", "-c", f"kill -KILL -- -$(cat {pidfile}) 2>/dev/null; rm -f {pidfile}"]
         try:
             p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=clean_env())
@@ -283,3 +299,26 @@ class DockerSandbox(FilesystemBackend, SandboxBackendProtocol):
                                    exit_code=124, truncated=True)
         shaped = shape(raw, code, log_ref)
         return ExecuteResponse(output=shaped, exit_code=code, truncated=len(shaped) < len(raw))
+
+
+class SandboxStateBackend(StateBackend, SandboxBackendProtocol):
+    """Default backend for a CompositeBackend that routes /app/ to DockerSandbox.
+
+    Keeps deepagents' internal scratch files (/large_tool_results, /conversation_history)
+    in checkpoint state instead of polluting /app/, while delegating `execute` to the
+    project's DockerSandbox so FilesystemMiddleware exposes the `execute` tool.
+    """
+
+    def __init__(self, sandbox: DockerSandbox) -> None:
+        super().__init__()
+        self._sandbox = sandbox
+
+    @property
+    def id(self) -> str:
+        return self._sandbox.id
+
+    def execute(self, command: str, *, timeout: int | None = None) -> ExecuteResponse:
+        return self._sandbox.execute(command, timeout=timeout)
+
+    async def aexecute(self, command: str, *, timeout: int | None = None) -> ExecuteResponse:
+        return await self._sandbox.aexecute(command, timeout=timeout)

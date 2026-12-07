@@ -157,6 +157,7 @@ class LoopGuard(AgentMiddleware):
         self.repeats, self.churn_nudge = repeats, churn_nudge
         self.exempt = exempt or {"services_status", "services_logs", "service_logs", "preview_url", "run_checks", "ledger_view"}
         self.warned: set[str] = set()
+        self._denied: set[tuple[str, str]] = set()
         self.edits: Counter[str] = Counter()
         self._progress_at_edit: dict[str, Any] = {}
         self.caught: list[dict[str, Any]] = []
@@ -173,6 +174,12 @@ class LoopGuard(AgentMiddleware):
         if tc["name"] in self.exempt:
             return None
         fp, ws = self._fp(tc), self.workspace_hash()
+        if (fp, ws) in self._denied:
+            return ToolMessage(
+                content=(f"Blocked: the user already stopped this looping `{tc['name']}` call and nothing in the workspace "
+                         "changed. Do NOT call it again; try a completely different approach or stop and report the blocker."),
+                tool_call_id=tc["id"], name=tc["name"], status="error",
+            )
         same = [r for (f, r, w) in self.history if f == fp and w == ws]
         if len(same) >= self.repeats - 1 and len(set(same)) == 1:
             if fp in self.warned:
@@ -180,6 +187,7 @@ class LoopGuard(AgentMiddleware):
                 answer = interrupt({"type": "loop", "tool": tc["name"], "args": tc.get("args"),
                                     "message": "The builder keeps repeating the same call with the same result and no change to the code."})
                 if not (isinstance(answer, dict) and answer.get("allow")):
+                    self._denied.add((fp, ws))
                     return ToolMessage(content="Stopped by the user: this call was looping. Change strategy: re-read the failing evidence and re-plan.",
                                        tool_call_id=tc["id"], name=tc["name"], status="error")
                 self.warned.discard(fp)
@@ -212,8 +220,12 @@ class LoopGuard(AgentMiddleware):
                 result.content = f"{content}\n\nNote: {path} has been edited {n} times with no progress at the gate. Step back: re-read the failing check's evidence before editing it again."
             elif n >= 2 * self.churn_nudge:
                 self.caught.append({"tool": "edit_churn", "path": path, "stage": "escalated"})
-                interrupt({"type": "edit_churn", "path": path, "edits": n,
-                           "message": f"{path} has been edited {n} times without the checks improving."})
+                answer = interrupt({"type": "edit_churn", "path": path, "edits": n,
+                                    "message": f"{path} has been edited {n} times without the checks improving."})
+                if isinstance(answer, dict) and answer.get("allow"):
+                    self.edits[path] = 0
+                else:
+                    result.content = f"{content}\n\nStopped by the user: {path} has been edited {n} times without progress. Stop editing this file, summarize the blocker, and escalate or change strategy."
         return result
 
     async def awrap_tool_call(self, request, handler):
@@ -260,25 +272,60 @@ class PostEditCheck(AgentMiddleware):
                 self._last, self._checked_gen = res.output, gen_at_start
             return self._last
 
+    @staticmethod
+    def _normalize_app_path(path: str) -> tuple[str, str] | None:
+        """Return (rel_in_app, sandbox_key) for paths inside /app or direct sandbox paths."""
+        if not path.endswith((".ts", ".tsx")):
+            return None
+        if path.startswith("/app/"):
+            rel = path.removeprefix("/app/").lstrip("/")
+        elif path.startswith("/"):
+            # Direct sandbox path (e.g. /src/...) vs another routed prefix (/acceptance/..., /runs/...)
+            first = path.lstrip("/").split("/", 1)[0]
+            if first in ("intent", "acceptance", "hidden", "runs", "memory"):
+                return None
+            rel = path.lstrip("/")
+        else:
+            rel = path
+        return rel, "/" + rel
+
+    def _format_note(self, rel: str, out: str) -> str:
+        mine = [l for l in out.splitlines() if l.startswith(rel + ":")]
+        total = next((l for l in out.splitlines() if "type error" in l), "")
+        if not total and "[exit 0]" in out:
+            return "typecheck: clean"
+        if mine:
+            return f"typecheck: {len(mine)} error(s) in this file:\n" + "\n".join(mine[:10]) + (f"\n({total.split('·')[-1].strip()} in the project)" if total else "")
+        return f"typecheck: no errors in this file ({total.split('·')[-1].strip() if total else 'see log'} elsewhere)"
+
     async def awrap_tool_call(self, request, handler):
         result = await handler(request)
         tc = request.tool_call
         if not self.enabled or tc["name"] not in ("write_file", "edit_file") or not isinstance(result, ToolMessage) or result.status == "error":
             return result
-        path = str((tc.get("args") or {}).get("file_path", ""))
-        if not path.endswith((".ts", ".tsx")):
+        norm = self._normalize_app_path(str((tc.get("args") or {}).get("file_path", "")))
+        if norm is None:
             return result
-        rel = path.lstrip("/")
+        rel, sb_key = norm
         await asyncio.to_thread(self.sandbox.run, f"pnpm exec prettier --log-level error --write {rel!r}", timeout=60)
-        self.sandbox._read_hashes[path] = self.sandbox._hash(path) or ""  # formatting isn't a foreign change
+        if (h := self.sandbox._hash(sb_key)) is not None:
+            self.sandbox._read_hashes[sb_key] = h  # formatting isn't a foreign change
         out = await self._typecheck()
-        mine = [l for l in out.splitlines() if l.startswith(rel + ":")]
-        total = next((l for l in out.splitlines() if "type error" in l), "")
-        if not total and "[exit 0]" in out:
-            note = "typecheck: clean"
-        elif mine:
-            note = f"typecheck: {len(mine)} error(s) in this file:\n" + "\n".join(mine[:10]) + (f"\n({total.split('·')[-1].strip()} in the project)" if total else "")
-        else:
-            note = f"typecheck: no errors in this file ({total.split('·')[-1].strip() if total else 'see log'} elsewhere)"
-        result.content = f"{_content(result)}\n{note}"
+        result.content = f"{_content(result)}\n{self._format_note(rel, out)}"
+        return result
+
+    def wrap_tool_call(self, request, handler):
+        result = handler(request)
+        tc = request.tool_call
+        if not self.enabled or tc["name"] not in ("write_file", "edit_file") or not isinstance(result, ToolMessage) or result.status == "error":
+            return result
+        norm = self._normalize_app_path(str((tc.get("args") or {}).get("file_path", "")))
+        if norm is None:
+            return result
+        rel, sb_key = norm
+        self.sandbox.run(f"pnpm exec prettier --log-level error --write {rel!r}", timeout=60)
+        if (h := self.sandbox._hash(sb_key)) is not None:
+            self.sandbox._read_hashes[sb_key] = h
+        out = self.sandbox.run(self.TYPECHECK, timeout=180).output
+        result.content = f"{_content(result)}\n{self._format_note(rel, out)}"
         return result

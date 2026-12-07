@@ -34,6 +34,13 @@ def test_command_policy():
     assert classify("sleep 5 & sleep 5 & wait").decision == "allow"
     assert classify("sleep 300").decision == "deny"
     assert classify("python3 x.py & ls").decision == "approve"
+    assert classify("cd /app && pnpm db:migrate").cls == "migrate"
+    assert classify("cd src && ls").cls == "read"
+    assert classify("cd /etc && ls").decision == "deny"
+    assert classify("cd ../.. && ls").decision == "deny"
+    assert classify("pnpm db:generate 2>&1").cls == "migrate"
+    assert classify("pnpm drizzle-kit generate --name foo 2>/dev/null").cls == "migrate"
+    assert classify("which node 2>/dev/null").cls == "read"
 
 
 def test_output_shaping():
@@ -93,12 +100,19 @@ def test_loop_guard_catches_real_loops_not_legit_repeats():
 
 
 def test_loop_guard_escalates_after_warning():
+    from langgraph.types import Command
+
     guard = LoopGuard(lambda: "same", exempt=set())
     same = lambda: ai("", call("run_check", name="e2e"))
-    agent = _loop_agent([same(), same(), same(), same(), ai("ok")], guard)
+    agent = _loop_agent([same(), same(), same(), same(), same(), ai("ok")], guard)
     cfg = {"configurable": {"thread_id": "c"}}
     out = agent.invoke({"messages": [{"role": "user", "content": "go"}]}, cfg)
     assert out["__interrupt__"][0].value["type"] == "loop"
+    # After user denies, repeating the exact same call without workspace change is blocked without spamming interrupts
+    out2 = agent.invoke(Command(resume={"allow": False}), cfg)
+    assert "__interrupt__" not in out2
+    tms = [m for m in out2["messages"] if isinstance(m, ToolMessage)]
+    assert "already stopped" in tms[-1].content
 
 
 def test_resource_locks_serialize_same_path_and_exclusive_builds():

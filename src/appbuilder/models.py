@@ -23,6 +23,7 @@ from langchain.agents.middleware import (
     ToolErrorMiddleware,
     ToolRetryMiddleware,
 )
+from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_openrouter import ChatOpenRouter
 
 from .config import ModelSettings, Settings, load_openrouter_key
@@ -68,10 +69,11 @@ def role_stack(
     *,
     idempotent_tools: Iterable[str] = (),
     budget: BudgetGuard | None = None,
-) -> tuple[ChatOpenRouter, list[AgentMiddleware]]:
+    model_override: BaseChatModel | None = None,
+) -> tuple[BaseChatModel, list[AgentMiddleware]]:
     """The model and middleware for one role."""
     ms = settings.for_role(role)
-    model = chat_model(ms)
+    model: BaseChatModel = model_override if model_override is not None else chat_model(ms)
     mw: list[AgentMiddleware] = [
         TraceMiddleware(tracer, role, settings=ms.model_dump()),
     ]
@@ -80,10 +82,11 @@ def role_stack(
     mw += [
         ModelCallLimitMiddleware(run_limit=settings.model_call_limit_per_run, exit_behavior="end"),
         ToolCallLimitMiddleware(run_limit=settings.tool_call_limit_per_run, exit_behavior="end"),
-        ModelRetryMiddleware(max_retries=3, initial_delay=1.0, max_delay=30.0),
     ]
-    if ms.fallback:
-        mw.append(ModelFallbackMiddleware(chat_model(ms, model_name=ms.fallback)))
+    if model_override is None:
+        mw.append(ModelRetryMiddleware(max_retries=3, initial_delay=1.0, max_delay=30.0))
+        if ms.fallback:
+            mw.append(ModelFallbackMiddleware(chat_model(ms, model_name=ms.fallback)))
     mw += [
         ModelRefusalMiddleware(),
         CacheBreakpoints(),
