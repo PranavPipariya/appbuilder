@@ -71,6 +71,7 @@ class Tracer:
             if event["type"] == "model_call":
                 with open(self.harness_dir / "cost.jsonl", "a") as f:
                     f.write(line + "\n")
+                _append_global_cost(self.harness_dir, event)
                 self._totals["usd"] += event.get("usd") or 0.0
                 self._totals[f"usd:{event['role']}"] += event.get("usd") or 0.0
         for fn in self._listeners:
@@ -87,6 +88,21 @@ class Tracer:
                 row = json.loads(line)
                 out[str(row.get(by))] += row.get("usd") or 0.0
         return dict(out)
+
+
+def _append_global_cost(harness_dir: Path, event: dict) -> None:
+    """Every model call also lands in ~/.appbuilder/cost.jsonl, so spend from test runs in
+    temporary projects is never lost (the per-project ledger dies with the project)."""
+    import os
+    home = Path(os.environ.get("APPBUILDER_COST_LEDGER_DIR") or Path.home() / ".appbuilder")
+    try:
+        home.mkdir(parents=True, exist_ok=True)
+        row = {k: event.get(k) for k in ("ts", "run", "phase", "role", "model", "in", "cached", "cache_write", "out", "usd")}
+        row["project"] = str(harness_dir.parent)
+        with open(home / "cost.jsonl", "a") as f:
+            f.write(json.dumps(row, default=str) + "\n")
+    except OSError:
+        pass
 
 
 def _new_run_id() -> str:
