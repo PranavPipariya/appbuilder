@@ -17,10 +17,14 @@ One entry per phase: what shipped, the decision and the number for the daily dis
 - **Number:** a full interactive session (2 turns, 4 model calls, steering + interrupt + resume) cost $0.0007.
 - **Spend:** $0.0042 (live middleware check $0.0035 + end-to-end $0.0007).
 
-## Phase 2 — in progress
+## Phase 2 — intent (7 Dec 2026, completed after Phase 4)
 
-- **Shipped so far:** eval case format; optimisation set (12 cases, 27 hand-labelled decisions, labels approved by the user); holdout set being written in a separate session outside the repo; event-sourced intent ledger with role-restricted typed tools (agents can't approve, finish or change approved entries; out-of-band edits are detected).
-- **Waiting on:** the holdout hash (user's ~5 prompts) before the intent agent is built.
+- **Shipped:** intent stage (`intent.py`): an intent agent drafts stated requirements, candidate questions (each option carries the acceptance criteria it implies), assumptions, opt-in extras, design directions, reference expansion, required keys and the UI contract; a **separate behavior test** on a different model family sees only each question's competing criteria and decides (a) in scope? (b) observably different? — asked only if both; otherwise a visible assumption or an opt-in extra. Plan mode in the terminal (`plancard.py`): questions one at a time with the recommended answer, then the plan card (edit/reject assumptions, pick extras, design direction, reference core/stretch, paste or defer API keys), approve → typed ledger writes + `contract.json` → the build starts. `/plan <request>`, `/plan`, `/intent`. Simulated user + matcher + `python -m appbuilder.evals_intent`.
+- **Decision:** intent runs as a harness-driven pipeline (draft → independent behavior test → plan card), with the recent conversation passed in, rather than as a `fork` subagent the orchestrator may or may not call. Asking has to be a harness stage (brief §5.4), and fork mode is beta (F4).
+- **Number:** first optimisation-set baseline (turn 1, 9 labelled cases): question recall **0.55**, visible coverage **0.68**, precision **0.37**, avg 4.25 questions; adding the in-scope rule cut opt-01 from **12 → 5 questions**. A materiality filter was tried and **reverted** (recall 0.55 → 0.32). Open problem: all 3 fully specified prompts still get questions (target 0). Details: `evals/results/README.md`.
+- **Tests:** 3 intent unit tests (scripted models) and a 15-check pty run (`tests/e2e_plan.py`): first request → plan mode → 5 questions → reject an assumption, pick an extra → approve → ledger (20 approved, 7 rejected, privacy present) + contract → Esc the build.
+- **Spend:** $0.069 (12-case evals ×2 $0.064, single-case runs $0.006, pty run $0.002). Holdout set: 8 cases written; the user's prompts and manifest are still pending, and it hasn't been read.
+- **Also:** model text is escaped before it reaches Rich markup (a route like `/habits/[id]` was being eaten as a style tag); a global cost ledger at `~/.appbuilder/cost.jsonl` keeps spend from every run, including temporary test projects.
 
 ## Phase 3 — builder in the sandbox (7 Dec 2026)
 
