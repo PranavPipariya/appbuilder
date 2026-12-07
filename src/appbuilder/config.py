@@ -1,0 +1,137 @@
+"""Harness configuration: where things live, settings, and the OpenRouter key.
+
+The key is read into this process only. It is never written to os.environ, so no
+child process (docker, git, node) can inherit it. Subprocesses get a scrubbed env
+from `clean_env()`.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+from typing import Literal
+
+from dotenv import dotenv_values
+from pydantic import BaseModel, Field
+
+HOME = Path(os.environ.get("APPBUILDER_HOME", Path.home() / ".appbuilder"))
+PROJECTS_ROOT = Path(os.environ.get("APPBUILDER_PROJECTS", Path.home() / "appbuilder-projects"))
+REPO_ROOT = Path(__file__).resolve().parents[2]
+TEMPLATE_DIR = REPO_ROOT / "template"
+
+Role = Literal["orchestrator", "intent", "builder", "verifier", "explorer", "reviewer", "judge"]
+ROLES: tuple[Role, ...] = ("orchestrator", "intent", "builder", "verifier", "explorer", "reviewer", "judge")
+
+
+class ModelSettings(BaseModel):
+    model: str
+    fallback: str | None = None
+    temperature: float = 0.0
+    max_tokens: int = 8000
+    reasoning_effort: Literal["low", "medium", "high"] | None = None
+
+
+def _default_models() -> dict[str, ModelSettings]:
+    # Locked 7 Dec 2026: one cheap tier for dev and showcase. The verifier side is a
+    # different family from the builder, and so are its fallbacks.
+    builder_side = ModelSettings(model="deepseek/deepseek-v4-flash", fallback="deepseek/deepseek-v4.1-flash")
+    checker_side = ModelSettings(model="anthropic/claude-haiku-5.5", fallback="google/gemini-3.1-flash-lite")
+    return {
+        "orchestrator": builder_side,
+        "intent": builder_side,
+        "builder": builder_side.model_copy(update={"max_tokens": 16000}),
+        "verifier": checker_side,
+        "explorer": checker_side,
+        "reviewer": checker_side,
+        "judge": ModelSettings(model="google/gemini-3.6-flash", fallback="anthropic/claude-haiku-5.5", max_tokens=2000),
+    }
+
+
+class Settings(BaseModel):
+    models: dict[str, ModelSettings] = Field(default_factory=_default_models)
+    budget_cap_usd: float = 2.0
+    question_timeout_s: int | None = 60  # None = off; Plan mode never times out
+    playwright_workers: int = 2
+    model_call_limit_per_run: int = 400
+    tool_call_limit_per_run: int = 1500
+
+    @classmethod
+    def load(cls) -> "Settings":
+        path = HOME / "settings.json"
+        if path.exists():
+            return cls.model_validate_json(path.read_text())
+        return cls()
+
+    def save(self) -> None:
+        HOME.mkdir(parents=True, exist_ok=True)
+        (HOME / "settings.json").write_text(self.model_dump_json(indent=2))
+
+    def for_role(self, role: str) -> ModelSettings:
+        return self.models.get(role) or _default_models()[role]
+
+
+class Profile(BaseModel):
+    kind: Literal["developer", "product", "custom"]
+    note: str = ""
+
+    @classmethod
+    def load(cls) -> "Profile | None":
+        path = HOME / "profile.json"
+        return cls.model_validate_json(path.read_text()) if path.exists() else None
+
+    def save(self) -> None:
+        HOME.mkdir(parents=True, exist_ok=True)
+        (HOME / "profile.json").write_text(self.model_dump_json(indent=2))
+
+
+class MissingKey(RuntimeError):
+    pass
+
+
+def _env_candidates() -> list[Path]:
+    out: list[Path] = []
+    if os.environ.get("APPBUILDER_ENV_FILE"):
+        out.append(Path(os.environ["APPBUILDER_ENV_FILE"]))
+    out.append(HOME / ".env")
+    # The main checkout of this repo (works from a git worktree too).
+    try:
+        common = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            capture_output=True, text=True, check=True, env=clean_env(),
+        ).stdout.strip()
+        out.append(Path(common).parent / ".env")
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        pass
+    out.append(REPO_ROOT / ".env")
+    return out
+
+
+def load_openrouter_key() -> str:
+    """The OpenRouter key, from the process env or an env file. Never exported."""
+    if os.environ.get("OPENROUTER_API_KEY"):
+        return os.environ["OPENROUTER_API_KEY"]
+    for path in _env_candidates():
+        if path.is_file():
+            value = dotenv_values(path).get("OPENROUTER_API_KEY")
+            if value:
+                return value
+    raise MissingKey("OPENROUTER_API_KEY not found. Put it in ~/.appbuilder/.env or the repo's .env.")
+
+
+_SAFE_ENV = ("PATH", "HOME", "USER", "LANG", "LC_ALL", "TERM", "TMPDIR", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "SSH_AUTH_SOCK")
+
+
+def clean_env(**extra: str) -> dict[str, str]:
+    """A minimal environment for subprocesses. Never contains harness secrets."""
+    env = {k: os.environ[k] for k in _SAFE_ENV if k in os.environ}
+    env.update(extra)
+    return env
+
+
+def write_json(path: Path, data: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, default=str))
+    tmp.replace(path)

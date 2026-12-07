@@ -39,3 +39,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Next.js writes framework guidance for agents here on dev start; not project code
+/AGENTS.md

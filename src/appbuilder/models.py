@@ -1,0 +1,96 @@
+"""Per-role models and the per-role reliability stack (A#2, A#4, A#5, A#10, A#20, A#23, A#24).
+
+Order matters. For wrap hooks the first middleware is outermost:
+  Trace → BudgetGuard → ModelRetry → ModelFallback → ModelRefusal → CacheBreakpoints
+so every logical call is traced once, retries and fallbacks happen inside it, refusals
+are raised where the fallback can catch them, and cache breakpoints are applied to
+whichever model actually serves the call.
+"""
+
+from __future__ import annotations
+
+import traceback
+from collections.abc import Iterable
+from typing import Any
+
+from langchain.agents.middleware import (
+    AgentMiddleware,
+    ModelCallLimitMiddleware,
+    ModelFallbackMiddleware,
+    ModelRefusalMiddleware,
+    ModelRetryMiddleware,
+    ToolCallLimitMiddleware,
+    ToolErrorMiddleware,
+    ToolRetryMiddleware,
+)
+from langchain_openrouter import ChatOpenRouter
+
+from .config import ModelSettings, Settings, load_openrouter_key
+from .redact import REDACTOR
+from .trace import BudgetGuard, CacheBreakpoints, TraceMiddleware, Tracer
+
+
+
+def chat_model(ms: ModelSettings, *, model_name: str | None = None) -> ChatOpenRouter:
+    key = load_openrouter_key()
+    REDACTOR.add("OPENROUTER_API_KEY", key)
+    kwargs: dict[str, Any] = {}
+    if ms.reasoning_effort:
+        kwargs["reasoning"] = {"effort": ms.reasoning_effort}
+    return ChatOpenRouter(
+        model_name=model_name or ms.model,
+        openrouter_api_key=key,
+        temperature=ms.temperature,
+        # Always cap output: OpenRouter pre-authorizes at the max output cost (Phase 0, F6).
+        max_tokens=ms.max_tokens,
+        max_retries=0,  # retries live in ModelRetryMiddleware so they're traced and backed off
+        **kwargs,
+    )
+
+
+def tool_error_observation(exc: Exception, request: Any) -> str:
+    """A5: tool failures become instructions the model can act on, never raw stack dumps."""
+    name = request.tool_call.get("name", "tool")
+    frames = traceback.extract_tb(exc.__traceback__)[-2:]
+    where = "; ".join(f"{f.filename.rsplit('/', 1)[-1]}:{f.lineno}" for f in frames)
+    return REDACTOR.text(
+        f"Error: `{name}` failed with {type(exc).__name__}: {str(exc)[:500]}\n"
+        f"Where: {where or 'n/a'}\n"
+        "Next step: check the arguments against the tool description and retry once with corrected "
+        "arguments; if it fails the same way, try a different approach or report the blocker."
+    )
+
+
+def role_stack(
+    role: str,
+    settings: Settings,
+    tracer: Tracer,
+    *,
+    idempotent_tools: Iterable[str] = (),
+    budget: BudgetGuard | None = None,
+) -> tuple[ChatOpenRouter, list[AgentMiddleware]]:
+    """The model and middleware for one role."""
+    ms = settings.for_role(role)
+    model = chat_model(ms)
+    mw: list[AgentMiddleware] = [
+        TraceMiddleware(tracer, role, settings=ms.model_dump()),
+    ]
+    if budget is not None:
+        mw.append(budget)
+    mw += [
+        ModelCallLimitMiddleware(run_limit=settings.model_call_limit_per_run, exit_behavior="end"),
+        ToolCallLimitMiddleware(run_limit=settings.tool_call_limit_per_run, exit_behavior="end"),
+        ModelRetryMiddleware(max_retries=3, initial_delay=1.0, max_delay=30.0),
+    ]
+    if ms.fallback:
+        mw.append(ModelFallbackMiddleware(chat_model(ms, model_name=ms.fallback)))
+    mw += [
+        ModelRefusalMiddleware(),
+        CacheBreakpoints(),
+        ToolErrorMiddleware(on_error=tool_error_observation),
+    ]
+    idem = list(idempotent_tools)
+    if idem:
+        # Only idempotent tools are retried; deploys, migrations, provisioning never are (A#4).
+        mw.append(ToolRetryMiddleware(max_retries=2, tools=idem))
+    return model, mw

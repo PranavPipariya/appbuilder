@@ -24,8 +24,7 @@ Every phase ends with: tests passing, a commit, something runnable to show, one 
 | Project location | Generated projects live outside the harness repo, in `~/appbuilder-projects/<name>/`. Containers mount only that project's `app/` folder. |
 | OpenRouter key | Held by the harness process only. Never passed into a container, never mounted, never reachable from one (tested, see Phase 0 and Phase 1). |
 | Model labels | Every metric is labelled with the models that produced it (per role, with version). |
-| Dev models | Builder/intent/orchestrator/reviewer: `anthropic/claude-haiku-5.5`. Verifier: `deepseek/deepseek-v4-flash` (different family). Default build cap $2. |
-| Showcase models | Builder: `anthropic/claude-sonnet-5.5`. Verifier: a **strong model from a different family** than the builder, chosen in Phase 0 from the structured-output results. |
+| Models (dev and showcase, decided 7 Dec) | One cheap tier for everything; no Sonnet. Builder, orchestrator, intent: `deepseek/deepseek-v4-flash`. Verifier, explorer, reviewer: `anthropic/claude-haiku-5.5` (different family from the builder; needs our caching middleware). Screenshot judge: `google/gemini-3.6-flash`. Default build cap $2. Expected ~$0.40–0.60 per full build. |
 | Screenshot judge | A **vision-capable** model. Built, advisory, marked "uncalibrated" until the user labels 20–30 screenshots. |
 | Playwright workers | Capped at 1–2. |
 | Cost estimates | Given to the user before Phase 5 and before Phase 11. Actual $ reported per phase. |

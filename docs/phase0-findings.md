@@ -51,11 +51,13 @@ Checked 7 Dec 2026 against the pinned versions below. Spikes live in `spikes/` a
 
 ## Model choices after Phase 0
 
-| Role | Dev | Showcase |
-|---|---|---|
-| Builder, intent, orchestrator, reviewer | `anthropic/claude-haiku-5.5` | `anthropic/claude-sonnet-5.5` |
-| Verifier (different family from the builder) | `deepseek/deepseek-v4-flash` | `openai/gpt-5.6-terra` (ToolStrategy; cheaper output than Gemini 3.1 Pro on the same task) |
-| Screenshot judge (vision) | `google/gemini-3.6-flash` | `google/gemini-3.6-flash` |
+Decided with the user on 7 Dec: no Sonnet; one cheap tier for development and showcase.
+
+| Role | Model |
+|---|---|
+| Builder, orchestrator, intent | `deepseek/deepseek-v4-flash` (automatic caching, 97% in spike 8) |
+| Verifier, explorer, reviewer (different family from the builder) | `anthropic/claude-haiku-5.5` (ToolStrategy; caching via our middleware) |
+| Screenshot judge (vision) | `google/gemini-3.6-flash` |
 
 ## Golden template
 
