@@ -42,3 +42,11 @@ One entry per phase: what shipped, the decision and the number for the daily dis
 - **Number:** the 2-turn build + red-check-driven fix E2E ran 80 model calls and cost **$0.0570** total (`deepseek/deepseek-v4-flash`: 64 calls, 50.8% cached, $0.0471; `anthropic/claude-haiku-5.5`: 16 calls, **75.4% cached** via F1 `CacheBreakpoints`, $0.0099).
 - **Spend:** **$0.0570** on the passing 2-turn E2E (`e2e_phase4.py`, `deepseek/deepseek-v4-flash` + `anthropic/claude-haiku-5.5`) + **$0.0028** on the standalone Haiku `verifier_author` probe (plus one earlier aborted diagnostic run that surfaced F23 before `VerifierRepeatGuard` and per-subagent call caps were added).
 
+
+## Phase 6 — decision report and edit scope (7 Dec 2026)
+
+- **Shipped:** `review.py`: after each committed turn an isolated reviewer (Haiku) reads the turn's diff, the ledger, the request and any scope expansions — never the builder's summary — and reports unrequested changes (each revertable with `/revert N`), stubs, and decisions with rejected alternatives; reasonable unrequested changes become `inferred` ledger entries to acknowledge; reports saved under `.harness/decisions/`, top items shown after every turn, `/decisions` for all. `scope.py`: `resolve_edit` resolves follow-ups against ledger → last diff → routes, echoes one line, asks only when two readings would change different things, and routes new features to Plan mode; `ScopeGuard` blocks builder writes outside the declared paths unless it calls `request_scope_expansion` (granted, logged, shown in the report). Corrections update the ledger entry, reopen it if done, and detach its checks so they are re-authored (`Ledger.correct`).
+- **Tests:** 4 unit tests (scripted models, real git): scope blocking/expansion, edit resolution input, review → inferred entries + report + revert of an added and an edited file, correction reopening and gap. Live check with real models ($0.0005): the reviewer flagged an unrequested size/colour change and a console.log-only analytics helper as creep and as a stub; "make it blue" resolved to the home heading with a two-file scope.
+- **Decision:** the reviewer and the resolver run as harness steps around the turn, not as tools the orchestrator may skip.
+- **Number:** both planted unrequested changes caught in the live check (2/2), $0.0005.
+- **Spend:** $0.0005.

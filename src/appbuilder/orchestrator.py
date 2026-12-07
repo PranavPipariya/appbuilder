@@ -145,6 +145,7 @@ async def build_orchestrator(
     max_gate_rejections: int = 5,
     post_edit_enabled: bool = True,
     approve=None,
+    scope_guard=None,
 ):
     project.ensure_memory()
     model, mw = role_stack(
@@ -167,6 +168,7 @@ async def build_orchestrator(
         model_override=builder_model,
         post_edit_enabled=post_edit_enabled,
         approve=approve,
+        scope_guard=scope_guard,
     )
     verifier_bundle = build_verifier_subagents(
         project,

@@ -200,6 +200,22 @@ class Ledger:
     def resolve_conflicts(self, entry_id: str, reason: str, *, by: str = "user") -> None:
         self._commit({"op": "resolve_conflicts", "id": entry_id, "reason": reason, "by": by})
 
+    def unlink_check(self, entry_id: str, check_id: str, *, by: str = "harness") -> None:
+        self._get(entry_id)
+        self._commit({"op": "unlink_check", "id": entry_id, "check_id": check_id, "by": by})
+
+    def correct(self, entry_id: str, statement: str, *, reason: str) -> list[str]:
+        """A user correction (brief §5.8): update the entry, reopen it if done, and detach its
+        checks so the verifier re-authors them for the corrected behavior. Returns old check ids."""
+        e = self._get(entry_id)
+        old = list(e.checks)
+        self.amend(entry_id, statement=statement, reason=f"user corrected: {reason}", by="user")
+        if e.status == "done":
+            self.set_status(entry_id, "approved", by="user", reason="reopened by correction")
+        for cid in old:
+            self.unlink_check(entry_id, cid)
+        return old
+
     def link_check(self, entry_id: str, check_id: str, *, negative: bool = False, by: str = "verifier") -> None:
         self._get(entry_id)
         self._commit({"op": "link_check", "id": entry_id, "check_id": check_id, "negative": negative, "by": by})

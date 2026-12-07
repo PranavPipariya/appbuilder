@@ -30,6 +30,8 @@ from .intent import apply_plan, draft_intent, run_plan
 from .ledger import Ledger
 from .orchestrator import SteeringQueue, build_orchestrator
 from .plancard import TerminalAnswerer
+from .review import latest_report, render_report, revert_change, review_turn
+from .scope import Scope, ScopeGuard, resolve_edit
 from .redact import REDACTOR
 from .stack import Stack, StackError
 from .supervise import Supervisor
@@ -46,7 +48,7 @@ from .workspace import Project
 ACCENT = "#8B5CF6"
 THREAD = {"configurable": {"thread_id": "main"}, "recursion_limit": 500}
 LATER = {
-    "/decisions": 6, "/deploy": 8,
+    "/deploy": 8,
 }
 HELP = [
     ("/status", "project, services, ledger summary, git head"),
@@ -58,7 +60,7 @@ HELP = [
     ("/profile", "change how the harness talks to you"),
     ("/settings", "show settings; `/settings cap 3`, `/settings timeout 30|off`, `/settings model <role> <id>`"),
     ("/plan <request>", "plan a new feature with a plan card; /plan alone shows the approved plan"),
-    ("/decisions", "decision report (Phase 6)"),
+    ("/decisions", "full decision report for the last turn; /revert N reverts unrequested change N"),
     ("/deploy", "preview → approval → production (Phase 8)"),
     ("/quit", "leave; the project and its history are kept (`appbuilder resume <name>`)"),
 ]
@@ -114,6 +116,7 @@ class Session:
         self._pending_subagents: deque[str] = deque()
         self._last_subagent_role: str = "subagent"
         self._history: list[str] = []
+        self.scope_guard = ScopeGuard()
         self.tracer.on_event(self._on_trace)
         kb = KeyBindings()
 
@@ -212,6 +215,7 @@ class Session:
                     self.settings, self.tracer, self.steering, self.budget, self.profile, cp,
                     on_verdict=self._on_verdict,
                     on_done_gate=self._set_done_gate,
+                    scope_guard=self.scope_guard,
                 )
                 await self._show_resume_state()
                 with patch_stdout(raw=True):
@@ -313,15 +317,59 @@ class Session:
             self.activity = "idle"
         if approved:
             await self.run_turn(f"The plan is approved (ledger v{self.ledger.version}). Build it: author the checks first, "
-                                "then build, then verify until the gate passes.")
+                                "then build, then verify until the gate passes.", plan_build=True)
 
     # ---- one turn
-    async def run_turn(self, text: str) -> None:
+    async def _scope_edit(self, text: str) -> tuple[str, bool]:
+        """Resolve an edit request, echo it, declare its scope. Returns (message, go_to_plan_mode)."""
+        self.activity = "resolving request"
+        plan = await resolve_edit(text, self.project, self.ledger, settings=self.settings, tracer=self.tracer)
+        if plan.kind == "new_feature":
+            return text, True
+        if plan.kind == "question":
+            return text, False
+        allowed = plan.allowed_paths
+        if plan.ambiguous and len(plan.interpretations) >= 2:
+            opts = "\n".join(f"  {chr(97 + i)}  {E(it.reading)}" for i, it in enumerate(plan.interpretations[:4]))
+            self.console.print(Text.from_markup(f"[bold]Two readings would change different things:[/]\n{opts}"))
+            ans = (await self.ask("Which one? (letter, or describe it)")).strip().lower()
+            if len(ans) == 1 and "a" <= ans < chr(97 + len(plan.interpretations[:4])):
+                chosen = plan.interpretations[ord(ans) - 97]
+                plan.echo, allowed = chosen.reading, chosen.paths
+            elif ans:
+                text = f"{text}\n(The user clarified: {ans})"
+        if plan.kind == "correction" and plan.corrected_statement and len(plan.ledger_ids) == 1 and plan.ledger_ids[0] in self.ledger.entries:
+            old = self.ledger.correct(plan.ledger_ids[0], plan.corrected_statement, reason=text[:200])
+            self.console.print(Text.from_markup(f"[dim]ledger {plan.ledger_ids[0]} corrected; its checks ({', '.join(old) or 'none'}) will be rewritten[/]"))
+        self.console.print(Text.from_markup(f"[{ACCENT}]↳[/] {E(plan.echo)}"))
+        self.scope_guard.declare(Scope(echo=plan.echo, ledger_ids=plan.ledger_ids, allowed=allowed))
+        self.tracer.write({"type": "edit_scope", "role": "intent", "kind": plan.kind, "echo": plan.echo,
+                           "ledger_ids": plan.ledger_ids, "allowed": allowed, "ambiguous": plan.ambiguous})
+        return (f"[Edit scope — {plan.echo}. Ledger: {', '.join(plan.ledger_ids) or 'n/a'}. The builder may change only: "
+                f"{', '.join(allowed) or 'nothing'} (or call request_scope_expansion). Everything else must stay as it is.]\n{text}"), False
+
+    async def run_turn(self, text: str, *, plan_build: bool = False) -> None:
         self.tracer.new_run()
         self.run_started = time.time()
         self.activity = "starting"
         self._pending_subagents.clear()
         self._turn_verdicts.clear()
+        self.scope_guard.declare(None)
+        base = await asyncio.to_thread(self.project.head)
+        request = text
+        if not plan_build and self.ledger.by_status("approved", "done"):
+            try:
+                text, to_plan = await self._scope_edit(text)
+            except asyncio.CancelledError:
+                self.console.print("[yellow]■ interrupted[/]")
+                return
+            except Exception as e:
+                to_plan = False
+                self.console.print(f"[dim]couldn't resolve the edit scope ({type(e).__name__}); continuing without one[/]")
+            if to_plan:
+                self.console.print(Text.from_markup(f"[dim]That's a new feature, so it goes through Plan mode first.[/]"))
+                await self.plan_turn(request)
+                return
         turn = max(int(self.project.meta.get("turn", 0)), self.ledger.turn) + 1
         self.ledger.start_turn(turn)
         self.project.update_meta(turn=turn)
@@ -354,6 +402,19 @@ class Session:
                     await asyncio.to_thread(update_verdict_commit_sha, self.project, self.tracer.run_id, sha)
                     self.latest_verdict = load_latest_verdict(self.project.harness) or self.latest_verdict
                     self.console.print(Text.from_markup(f"[dim]  committed turn {turn} ({sha[:8]})[/]"))
+                    try:
+                        self.activity = "reviewing the turn"
+                        expansions = self.scope_guard.scope.expansions if self.scope_guard.scope else []
+                        outcome = await review_turn(self.project, self.ledger, request=request, base=base, turn=turn,
+                                                    settings=self.settings, tracer=self.tracer, expansions=expansions)
+                        if outcome is not None:
+                            self.console.print(render_report(json.loads(outcome.path.read_text()), top=3))
+                            if outcome.inferred_ids:
+                                self.console.print(Text.from_markup(
+                                    f"[dim]  {len(outcome.inferred_ids)} reasonable unrequested change(s) recorded as inferred ledger entries "
+                                    f"({', '.join(outcome.inferred_ids)}) for you to acknowledge[/]"))
+                    except Exception as e:
+                        self.console.print(f"[dim]decision report failed: {type(e).__name__}[/]")
             spent = self.tracer.run_cost()
             if self._turn_verdicts:
                 v = self.latest_verdict or self._turn_verdicts[-1]
@@ -490,6 +551,15 @@ class Session:
                     self.console.print(Panel(
                         f"[bold]{c.get('goal', '')}[/]\npages: {', '.join(r['path'] for r in c.get('routes', []))}\n"
                         f"ledger: {self.ledger.summary()} (use /intent for every entry)", title="approved plan", border_style=ACCENT))
+        elif cmd == "/decisions":
+            data = latest_report(self.project)
+            self.console.print(render_report(data, top=None) if data else "[dim]No decision report yet.[/]")
+        elif cmd == "/revert":
+            data = latest_report(self.project)
+            if not data or not args or not args[0].isdigit():
+                self.console.print("[dim]Usage: /revert N (N from the decision report's u-numbers).[/]")
+            else:
+                self.console.print(await asyncio.to_thread(revert_change, self.project, data, int(args[0])))
         elif cmd == "/intent":
             self.console.print(Panel(self.ledger.render(include_rejected=True), title=f"intent ledger · {self.ledger.summary()}", border_style=ACCENT))
         elif cmd == "/checks":

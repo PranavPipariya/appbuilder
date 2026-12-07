@@ -22,6 +22,7 @@ from .guards import LoopGuard, PostEditCheck, ResourceLocks, git_workspace_hash
 from .ledger import Ledger, LedgerInjection, ledger_tools
 from .models import role_stack
 from .sandbox import DockerSandbox, SandboxStateBackend
+from .scope import ScopeGuard
 from .stack import Stack
 from .supervise import Supervisor, service_tools
 from .trace import BudgetGuard, Tracer
@@ -157,6 +158,7 @@ def build_builder_subagent(
     model_override: BaseChatModel | None = None,
     post_edit_enabled: bool = True,
     approve=None,
+    scope_guard: ScopeGuard | None = None,
 ) -> BuilderBundle:
     """Assemble the isolated builder subagent spec and its stateful guards."""
     project.ensure_memory()
@@ -189,6 +191,8 @@ def build_builder_subagent(
         *service_tools(supervisor),
         *ledger_tools(ledger, "builder", allow=("view", "conflict", "defer")),
     ]
+    if scope_guard is not None:
+        tools.append(scope_guard.tool())
     middleware: list[AgentMiddleware] = [
         FilesystemMiddleware(backend=backend, permissions=BUILDER_PERMISSIONS),
         MemoryMiddleware(
@@ -198,6 +202,7 @@ def build_builder_subagent(
         ),
         steering,
         ledger_inj,
+        *([scope_guard] if scope_guard is not None else []),
         *role_mw,
         loop_guard,
         locks,
