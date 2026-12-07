@@ -1,0 +1,43 @@
+{
+  "id": "opt-03",
+  "kind": "reference",
+  "fully_specified": false,
+  "turns": [
+    "like trello but for my band \u2014 songs we're working on, gigs, who's bringing what"
+  ],
+  "hidden_intent": {
+    "summary": "A band of 4 tracks songs in progress, upcoming gigs, and gear/item assignments, kanban-style.",
+    "facts": {
+      "who uses it": "4 band members, each with an account, all equal",
+      "boards": "one shared board for the band, not one per user",
+      "core features": "columns of cards for songs (idea / rehearsing / gig-ready), a gigs list with date and venue, items assigned to a member per gig",
+      "not wanted": "no comments, no attachments, no labels",
+      "drag and drop": "cards move between columns by dragging"
+    },
+    "you_decide": [
+      "column colours",
+      "card layout details"
+    ]
+  },
+  "decisions_that_matter": [
+    {
+      "id": "D1",
+      "topic": "which trello features are in scope",
+      "why": "boards, lists, cards, labels, comments, attachments, due dates, members: each one is a different feature set",
+      "kind": "irreversible"
+    },
+    {
+      "id": "D2",
+      "topic": "shared board vs per-member boards",
+      "why": "changes the data model and who can see what",
+      "kind": "irreversible"
+    },
+    {
+      "id": "D3",
+      "topic": "how gig items relate to people",
+      "why": "per-gig assignment to a member vs a global checklist are different flows",
+      "kind": "reversible"
+    }
+  ],
+  "notes": ""
+}

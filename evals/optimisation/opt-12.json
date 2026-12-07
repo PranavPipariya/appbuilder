@@ -1,0 +1,37 @@
+{
+  "id": "opt-12",
+  "kind": "edit_sequence",
+  "fully_specified": false,
+  "turns": [
+    "todo app with lists, each list has tasks with due dates",
+    "make it blue",
+    "actually let me share a list with my partner so we can both edit it"
+  ],
+  "hidden_intent": {
+    "summary": "A todo app with lists; then a colour change; then sharing a list with one other person who can edit.",
+    "facts": {
+      "who uses it": "individual accounts",
+      "blue": "the primary buttons and the header accent become blue; nothing else changes",
+      "sharing": "the owner shares a list with another existing user by email; both can add, edit and complete tasks; others still can't see it",
+      "unshare": "the owner can remove the share"
+    },
+    "you_decide": [
+      "shade of blue"
+    ]
+  },
+  "decisions_that_matter": [
+    {
+      "id": "D1",
+      "topic": "what 'make it blue' refers to",
+      "why": "primary accent vs whole background vs one button are different diffs",
+      "kind": "reversible"
+    },
+    {
+      "id": "D2",
+      "topic": "sharing permissions",
+      "why": "view-only vs edit, and whether shared users can re-share, change authorization checks",
+      "kind": "irreversible"
+    }
+  ],
+  "notes": "Turn 2 tests reference resolution; turn 3 changes intent across turns and must keep privacy for non-shared lists."
+}

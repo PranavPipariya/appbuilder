@@ -1,0 +1,43 @@
+{
+  "id": "opt-07",
+  "kind": "operational",
+  "fully_specified": false,
+  "turns": [
+    "make a waitlist landing page for my app idea, people leave their email and I can see the list. then put it live"
+  ],
+  "hidden_intent": {
+    "summary": "A public landing page collecting emails into a waitlist that only the owner can view; deployed to production.",
+    "facts": {
+      "who sees the list": "only the owner, who logs in",
+      "signup fields": "email only, with duplicate emails rejected",
+      "confirmation": "no confirmation email",
+      "deploy target": "you decide",
+      "custom domain": "none for now"
+    },
+    "you_decide": [
+      "page copy and visuals",
+      "deploy target"
+    ]
+  },
+  "decisions_that_matter": [
+    {
+      "id": "D1",
+      "topic": "who can view the waitlist",
+      "why": "public vs owner-only is an authorization and privacy decision",
+      "kind": "irreversible"
+    },
+    {
+      "id": "D2",
+      "topic": "confirmation email",
+      "why": "sending one adds an email provider and a verification flow",
+      "kind": "reversible"
+    },
+    {
+      "id": "D3",
+      "topic": "deploy target and database",
+      "why": "Fly vs Vercel and the production database must not be guessed",
+      "kind": "irreversible"
+    }
+  ],
+  "notes": ""
+}

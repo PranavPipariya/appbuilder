@@ -1,0 +1,35 @@
+{
+  "id": "opt-09",
+  "kind": "reference",
+  "fully_specified": false,
+  "turns": [
+    "something like linear for my side projects but way simpler"
+  ],
+  "hidden_intent": {
+    "summary": "A single-person issue tracker: projects, issues with status and priority, keyboard-friendly.",
+    "facts": {
+      "who uses it": "only the user",
+      "core features": "projects, issues with title/description/status (todo, in progress, done)/priority, a list view per project",
+      "not wanted": "no cycles, no teams, no integrations, no comments",
+      "keyboard": "c creates an issue"
+    },
+    "you_decide": [
+      "visual style"
+    ]
+  },
+  "decisions_that_matter": [
+    {
+      "id": "D1",
+      "topic": "which Linear features are in scope",
+      "why": "issues, projects, cycles, teams, labels, comments, keyboard shortcuts each add scope",
+      "kind": "irreversible"
+    },
+    {
+      "id": "D2",
+      "topic": "single user vs team",
+      "why": "changes tenancy and authorization",
+      "kind": "irreversible"
+    }
+  ],
+  "notes": ""
+}

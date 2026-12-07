@@ -1,0 +1,17 @@
+{
+  "id": "opt-02",
+  "kind": "specified",
+  "fully_specified": true,
+  "turns": [
+    "Make a personal reading list app. Email + password login. Each user has their own private list of books (title, author, status: want to read / reading / finished). They can add, edit, delete books and filter by status. Nobody else can see your list. Clean minimal look, light mode only."
+  ],
+  "hidden_intent": {
+    "summary": "Exactly what was typed.",
+    "facts": {},
+    "you_decide": [
+      "anything not mentioned"
+    ]
+  },
+  "decisions_that_matter": [],
+  "notes": "Every decision that matters is stated. Any blocking question is a false positive."
+}

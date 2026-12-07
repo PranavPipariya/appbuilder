@@ -1,0 +1,43 @@
+{
+  "id": "opt-01",
+  "kind": "vague",
+  "fully_specified": false,
+  "turns": [
+    "build me a habit tracker for my team"
+  ],
+  "hidden_intent": {
+    "summary": "A small team logs daily habits; everyone sees the team's streaks, but only edits their own.",
+    "facts": {
+      "who uses it": "a team of about 8 people, each with their own account",
+      "visibility": "team members can see each other's habits and streaks",
+      "editing": "users can only create, edit and check in their own habits",
+      "streak rule": "a streak resets to 0 after a calendar day with no check-in, in the user's local time",
+      "team setup": "one person creates the team and invites others by email link"
+    },
+    "you_decide": [
+      "colours and visual style",
+      "sort order of the habit list"
+    ]
+  },
+  "decisions_that_matter": [
+    {
+      "id": "D1",
+      "topic": "who can see whose habits",
+      "why": "private per user vs team-visible changes the data model and authorization checks",
+      "kind": "irreversible"
+    },
+    {
+      "id": "D2",
+      "topic": "how people join a team",
+      "why": "invite link vs open signup vs admin-created accounts are different user flows",
+      "kind": "irreversible"
+    },
+    {
+      "id": "D3",
+      "topic": "when a streak resets",
+      "why": "local midnight vs UTC vs 24h since last check-in give different acceptance criteria",
+      "kind": "reversible"
+    }
+  ],
+  "notes": ""
+}

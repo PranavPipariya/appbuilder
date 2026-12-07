@@ -1,0 +1,17 @@
+{
+  "id": "opt-10",
+  "kind": "specified",
+  "fully_specified": true,
+  "turns": [
+    "Create a public guestbook: anyone can read messages on the home page without logging in; to post a message (max 280 chars) you must sign up with email and password; you can delete only your own messages; newest first."
+  ],
+  "hidden_intent": {
+    "summary": "Exactly what was typed.",
+    "facts": {},
+    "you_decide": [
+      "anything not mentioned"
+    ]
+  },
+  "decisions_that_matter": [],
+  "notes": "Public reads are explicitly requested; deletes are owner-only."
+}

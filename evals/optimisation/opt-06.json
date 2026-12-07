@@ -1,0 +1,17 @@
+{
+  "id": "opt-06",
+  "kind": "specified",
+  "fully_specified": true,
+  "turns": [
+    "Build an internal tool for our support team: log in with email/password, a table of customer tickets (subject, customer email, priority low/medium/high, status open/closed, assignee from team members), create and edit tickets, filter by status and assignee, all logged-in team members can see and edit all tickets. No public signup \u2014 I'll create accounts via a seed script."
+  ],
+  "hidden_intent": {
+    "summary": "Exactly what was typed.",
+    "facts": {},
+    "you_decide": [
+      "anything not mentioned"
+    ]
+  },
+  "decisions_that_matter": [],
+  "notes": "Shared visibility is explicitly requested, so 'users only see their own data' does not apply here."
+}

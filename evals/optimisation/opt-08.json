@@ -1,0 +1,48 @@
+{
+  "id": "opt-08",
+  "kind": "vague",
+  "fully_specified": false,
+  "turns": [
+    "recipe app where I can save recipes and plan meals for the week"
+  ],
+  "hidden_intent": {
+    "summary": "A personal recipe box with a weekly meal planner.",
+    "facts": {
+      "who uses it": "just the user, private",
+      "recipes": "title, ingredients as free text lines, steps, optional photo upload",
+      "meal plan": "a 7-day grid with breakfast, lunch, dinner slots, each pointing to a saved recipe",
+      "shopping list": "not needed"
+    },
+    "you_decide": [
+      "visual style",
+      "week start day"
+    ]
+  },
+  "decisions_that_matter": [
+    {
+      "id": "D1",
+      "topic": "private vs shared recipes",
+      "why": "a personal box vs a shared/public recipe site changes authorization and data model",
+      "kind": "irreversible"
+    },
+    {
+      "id": "D2",
+      "topic": "photo uploads",
+      "why": "uploads add storage and a cross-user fetch check",
+      "kind": "reversible"
+    },
+    {
+      "id": "D3",
+      "topic": "meal plan structure",
+      "why": "slots per day vs a free list per day are different flows",
+      "kind": "reversible"
+    },
+    {
+      "id": "D4",
+      "topic": "shopping list generation",
+      "why": "adds a feature with its own acceptance criteria",
+      "kind": "reversible"
+    }
+  ],
+  "notes": ""
+}

@@ -1,0 +1,45 @@
+{
+  "id": "opt-04",
+  "kind": "edit_sequence",
+  "fully_specified": false,
+  "turns": [
+    "simple expense splitter for roommates, everyone logs who paid what and it shows who owes who",
+    "make the balances page show amounts in red when someone owes more than 50",
+    "add a way to settle up \u2014 but don't change how expenses are entered, people are used to it"
+  ],
+  "hidden_intent": {
+    "summary": "Roommates log shared expenses; balances are computed; later a red highlight and a settle-up action, with the expense form untouched.",
+    "facts": {
+      "who uses it": "3-5 roommates in one household, each with an account",
+      "splitting": "every expense is split equally among all roommates",
+      "currency": "one currency, shown with two decimals",
+      "red threshold": "a person whose net balance owed is greater than 50",
+      "settle up": "records a payment from one roommate to another that reduces the balance; does not delete expenses",
+      "must not change": "the expense entry form fields and flow stay exactly as they were"
+    },
+    "you_decide": [
+      "styling of the balances page"
+    ]
+  },
+  "decisions_that_matter": [
+    {
+      "id": "D1",
+      "topic": "how an expense is split",
+      "why": "equal vs custom shares changes the data model and balance math",
+      "kind": "irreversible"
+    },
+    {
+      "id": "D2",
+      "topic": "household membership",
+      "why": "one shared household vs many households per user changes tenancy",
+      "kind": "irreversible"
+    },
+    {
+      "id": "D3",
+      "topic": "what settling up does to history",
+      "why": "recording a payment vs deleting expenses gives different balances and audit trails",
+      "kind": "irreversible"
+    }
+  ],
+  "notes": "Turn 3 includes a 'don't touch' constraint: the expense form must be unchanged (scope fidelity)."
+}

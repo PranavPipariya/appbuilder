@@ -1,0 +1,43 @@
+{
+  "id": "opt-11",
+  "kind": "vague",
+  "fully_specified": false,
+  "turns": [
+    "a simple CRM for my freelance clients"
+  ],
+  "hidden_intent": {
+    "summary": "A freelancer tracks clients, projects per client and invoices status, privately.",
+    "facts": {
+      "who uses it": "only the freelancer",
+      "clients": "name, company, email, notes",
+      "projects": "each belongs to a client, with status (lead, active, done) and a fee",
+      "invoices": "just a paid/unpaid flag per project, no PDF and no payments",
+      "reminders": "no email reminders"
+    },
+    "you_decide": [
+      "colours",
+      "dashboard layout"
+    ]
+  },
+  "decisions_that_matter": [
+    {
+      "id": "D1",
+      "topic": "single user vs agency team",
+      "why": "changes tenancy and authorization",
+      "kind": "irreversible"
+    },
+    {
+      "id": "D2",
+      "topic": "what 'invoices' means",
+      "why": "a status flag vs generated PDFs vs Stripe payments are very different scopes",
+      "kind": "irreversible"
+    },
+    {
+      "id": "D3",
+      "topic": "email reminders",
+      "why": "adds background jobs and an email provider",
+      "kind": "reversible"
+    }
+  ],
+  "notes": ""
+}

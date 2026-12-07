@@ -1,0 +1,49 @@
+{
+  "id": "opt-05",
+  "kind": "vague",
+  "fully_specified": false,
+  "turns": [
+    "i need a booking page for my yoga classes"
+  ],
+  "hidden_intent": {
+    "summary": "A yoga teacher publishes weekly classes; students book a spot; classes have capacity.",
+    "facts": {
+      "who uses it": "one teacher (admin) and many students who sign up",
+      "classes": "the teacher creates recurring weekly classes with a time and a capacity",
+      "booking": "a student books one spot per class; booking fails when the class is full",
+      "cancellation": "students can cancel up to 2 hours before class",
+      "payments": "no payments in the app; students pay in person"
+    },
+    "you_decide": [
+      "colours",
+      "how the schedule is laid out"
+    ]
+  },
+  "decisions_that_matter": [
+    {
+      "id": "D1",
+      "topic": "who manages classes vs who books",
+      "why": "single admin teacher vs multiple teachers changes roles and authorization",
+      "kind": "irreversible"
+    },
+    {
+      "id": "D2",
+      "topic": "capacity and full classes",
+      "why": "with or without capacity limits gives different acceptance criteria",
+      "kind": "reversible"
+    },
+    {
+      "id": "D3",
+      "topic": "online payment",
+      "why": "taking payment at booking adds a Stripe checkout flow; paying in person doesn't",
+      "kind": "irreversible"
+    },
+    {
+      "id": "D4",
+      "topic": "cancellation rules",
+      "why": "a cutoff vs no cutoff gives different flows",
+      "kind": "reversible"
+    }
+  ],
+  "notes": ""
+}
