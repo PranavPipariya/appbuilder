@@ -99,8 +99,17 @@ class ExploreOutcome:
     proposed_ids: list[str] = field(default_factory=list)
 
 
+BASELINE_PROMPT = """You are recording the CURRENT behavior of an existing web app before anyone changes it.
+Use `dom_snapshot(route, signed_in)` to see pages, then `run_probe(title, body)` to write probes that
+ASSERT WHAT THE APP DOES NOW (pages load, forms accept input, data persists, signed-out users are
+redirected, API responses). Probes should pass. Each probe is run twice; passing ones become
+regression checks that protect today's behavior. Probe bodies follow the same rules: `page`,
+`context`, `browser`, `signUp(page)`, `expectTrue(cond, msg)`. Budget: {max_probes} probes. Then return
+ExplorerFindings with an empty findings list and the coverage you achieved."""
+
+
 async def explore(project: Project, stack: Stack, ledger: Ledger, *, settings: Settings, tracer: Tracer,
-                  max_probes: int = 4, model: BaseChatModel | None = None) -> ExploreOutcome:
+                  max_probes: int = 4, model: BaseChatModel | None = None, baseline: bool = False) -> ExploreOutcome:
     contract_path = project.harness / "acceptance" / "contract.json"
     goal = json.loads(contract_path.read_text()).get("goal", "") if contract_path.exists() else ""
     static, dynamic = discover_routes(project.app)
@@ -128,7 +137,8 @@ async def explore(project: Project, stack: Stack, ledger: Ledger, *, settings: S
 
     tools = [StructuredTool.from_function(dom_snapshot), StructuredTool.from_function(run_probe)]
     m, mw = role_stack("explorer", settings, tracer, model_override=model, model_call_limit=4 * max_probes + 6, tool_call_limit=4 * max_probes + 10)
-    agent = create_agent(model=m, tools=tools, middleware=mw, system_prompt=EXPLORER_PROMPT.format(max_probes=max_probes),
+    prompt = (BASELINE_PROMPT if baseline else EXPLORER_PROMPT).format(max_probes=max_probes)
+    agent = create_agent(model=m, tools=tools, middleware=mw, system_prompt=prompt,
                          response_format=ToolStrategy(ExplorerFindings))
     brief = {"app": goal, "pages": pages, "pages_needing_ids": dynamic}
     out: ExplorerFindings = (await agent.ainvoke({"messages": [{"role": "user", "content": json.dumps(brief)}]},

@@ -17,6 +17,11 @@ from pathlib import Path
 from .config import TEMPLATE_DIR, clean_env, load_openrouter_key
 from .workspace import Project
 
+
+def kit_env(project):
+    from .kits import compose_env
+    return compose_env(project)
+
 LABEL_PROJECT = "com.docker.compose.project"
 PREFIX = "ab-"
 
@@ -69,6 +74,8 @@ class Stack:
             PROJECT=self.name,
             APP_PORT=str(meta["port"]),
             TEMPLATE_VERSION=meta.get("template_version") or template_version(),
+            **kit_env(self.project),
+            **({"WEB_COMMAND": meta["web_command"]} if meta.get("web_command") else {}),
             **self.project.secrets(),
         )
 

@@ -406,7 +406,12 @@ any application code is built.
    `test("[AC-01a-h1] a habit whose name contains an apostrophe persists after reload", ...)`.
    Do NOT link hidden IDs with `ledger_link_check` (they are matched to their visible check automatically).
    The builder never sees these files or their data — only a one-line symptom if one fails.
-6. **HOW TO FINISH (MANDATORY):** After writing `/acceptance/app.spec.ts`, calling `ledger_link_check` for each
+6. **Power-feature kits:** if `/memory/AGENTS.md` has `## Kit:` sections (uploads, email, jobs, realtime,
+   payments, third-party), compile each kit's "Verification recipe" into checks for the approved entries
+   that use it (e.g. bytes round-trip and cross-user 404 for uploads; Mailpit API at `http://mailpit:8025`
+   for email; two browser contexts plus `setOffline` for realtime; DB polling via `DB_RO_URL` for jobs and
+   payments).
+7. **HOW TO FINISH (MANDATORY):** After writing `/acceptance/app.spec.ts`, calling `ledger_link_check` for each
    check, and calling `freeze_check_hashes()` ONCE, **IMMEDIATELY call the `AuthoringResult` tool** with your
    `spec_files`, `checks`, and `summary`. Calling the `AuthoringResult` tool is the ONLY way to complete this task;
    do NOT call `ledger_view`, `ls`, or `read_file` again after freezing hashes.

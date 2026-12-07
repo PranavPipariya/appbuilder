@@ -25,6 +25,8 @@ services:
 
   web:
     image: appbuilder-app:${TEMPLATE_VERSION:-dev}
+    # Generated apps use the image's default; imported repos bring their own install/dev command.
+    command: ["sh", "-c", "${WEB_COMMAND:-pnpm db:migrate && pnpm dev}"]
     depends_on:
       db:
         condition: service_healthy
@@ -33,6 +35,19 @@ services:
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set by the harness per project}
       BETTER_AUTH_URL: http://localhost:${APP_PORT:-3000}
       TRUSTED_ORIGINS: http://web:3000
+      # Kits (Phase 9): harmless when the kit is off.
+      S3_ENDPOINT: http://s3:8333
+      S3_PUBLIC_ENDPOINT: http://localhost:${S3_PORT:-8333}
+      S3_BUCKET: app
+      S3_ACCESS_KEY_ID: dev
+      S3_SECRET_ACCESS_KEY: dev-secret-key
+      S3_REGION: us-east-1
+      SMTP_URL: smtp://mailpit:1025
+      EMAIL_FROM: app@example.test
+      WORKFLOW_TARGET_WORLD: ${WORKFLOW_TARGET_WORLD:-}
+      WORKFLOW_POSTGRES_URL: postgres://app:app@db:5432/app
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       NEXT_TELEMETRY_DISABLED: "1"
     ports:
       - "${APP_PORT:-3000}:3000"
@@ -62,7 +77,43 @@ services:
     pids_limit: 512
     shm_size: 256m
 
+  s3:
+    image: chrislusf/seaweedfs:4.56
+    profiles: ["uploads"]
+    command: ["server", "-s3", "-dir=/data", "-s3.config=/etc/seaweedfs/s3.json"]
+    configs:
+      - source: s3_config
+        target: /etc/seaweedfs/s3.json
+    ports:
+      - "${S3_PORT:-8333}:8333"
+    volumes:
+      - s3data:/data
+    mem_limit: 384m
+    cpus: 1
+    pids_limit: 256
+
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    profiles: ["email"]
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+
+  stripe:
+    image: stripe/stripe-cli:v1.56.0
+    profiles: ["payments"]
+    command: ["listen", "--forward-to", "web:3000/api/stripe/webhook"]
+    environment:
+      STRIPE_API_KEY: ${STRIPE_SECRET_KEY:-}
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+
 configs:
+  s3_config:
+    content: |
+      {"identities": [{"name": "dev", "credentials": [{"accessKey": "dev", "secretKey": "dev-secret-key"}],
+        "actions": ["Admin", "Read", "Write", "List", "Tagging"]}]}
   readonly_role:
     content: |
       CREATE ROLE verifier_ro LOGIN PASSWORD 'verifier_ro';
@@ -73,5 +124,6 @@ configs:
 
 volumes:
   pgdata:
+  s3data:
   node_modules:
   next_cache:

@@ -65,3 +65,15 @@ One entry per phase: what shipped, the decision and the number for the daily dis
 - **Tests:** 5 unit tests with stand-in providers: gate blocks unverified, failing-security and committed-secret states; order preview → production → teardown with nothing left behind; re-running the same commit replays from the journal and deploys nothing twice; declining approval tears the preview down; a crash mid-production is never retried blindly.
 - **Not verified:** no Fly/Vercel/Neon accounts yet, so no real deploy has run. Vercel flags were checked against the installed CLI (46.0.0); Fly and Neon commands follow their documented interfaces and may need adjusting on first contact.
 - **Spend:** $0.
+
+## Phase 9 — power features (7 Dec 2026; kits written, live service checks pending the image rebuild)
+
+- **Shipped:** six opt-in kits in `template/kits/` (uploads via S3/SeaweedFS with presigned URLs and owner-keyed objects; email via SMTP/Mailpit; background jobs via the Workflow SDK + Postgres World — facts taken from its current docs: no standalone worker, the app process runs workers via `instrumentation.ts`, not usable on Vercel, unauthenticated flow endpoint must be restricted at the edge; realtime via SSE + Postgres LISTEN/NOTIFY with reconnect-and-refetch; Stripe test-mode payments granted only by a verified, idempotent webhook; third-party APIs with sandbox-or-deferred). Each kit = code pattern + rules + the §6.10 verification recipe. `kits.py` switches a kit on only when an approved ledger entry names the feature, appends its guide to the project memory read by the builder and the check author, and enables its compose profile (`s3`, `mailpit`, `stripe` services; env for all kits).
+- **Tests:** 2 unit tests — detection doesn't fire on "sign up with email and password" or "resets at local midnight"; enabling is idempotent and sets profiles/env.
+- **Pending:** adding the kits' npm packages to the template image and a live Docker check of each service (waits for the seeded-bug campaign, which uses the current image).
+
+## Phase 10 — repo import (7 Dec 2026)
+
+- **Shipped:** `appbuilder import <path> [name]`: compatibility check (Next.js App Router + TypeScript supported; Prisma/older Next partial with reasons; Pages Router or non-Next refused), a safe copy (no `node_modules`, `.next`, `.env`, or the original `.git`; the original repo is untouched; the harness starts its own history), the repo's own install/dev/migrate command, inferred conventions → `inferred` ledger entries + project memory + an app summary for the explorer, and a **behavior baseline before any change**: the explorer runs in baseline mode and every probe that passes twice becomes a `BL-NN` regression check frozen into the hash manifest.
+- **Tests:** 4 unit tests (compatibility levels, safe copy, baseline keeps only twice-passing probes, conventions).
+- **Spend:** $0.

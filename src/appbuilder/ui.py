@@ -35,6 +35,7 @@ from .scope import Scope, ScopeGuard, resolve_edit
 from .escalate import Escalation
 from .explorer import explore, judge_screens
 from .deploy.flow import DeployFlow
+from .kits import enable as enable_kits
 from .redact import REDACTOR
 from .stack import Stack, StackError
 from .supervise import Supervisor
@@ -359,6 +360,11 @@ class Session:
                                "deferred": len(made.get("deferred", []))})
             self.console.print(Text.from_markup(
                 f"[green]✓ plan approved[/] · ledger {self.ledger.summary()} · contract frozen at checks time"))
+            new_kits = await asyncio.to_thread(enable_kits, self.project, self.ledger, third_party=bool(card.draft.required_keys))
+            if new_kits:
+                self.console.print(Text.from_markup(f"[dim]  kits on: {', '.join(new_kits)} (guides added to project memory)[/]"))
+                with self.console.status("starting the services these features need…"):
+                    await asyncio.to_thread(self.stack.up, lambda m: None)
             approved = True
         except asyncio.CancelledError:
             self.console.print("[yellow]■ planning interrupted; nothing was recorded[/]")
