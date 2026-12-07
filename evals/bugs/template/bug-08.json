@@ -1,0 +1,13 @@
+{
+  "id": "bug-08",
+  "class": "missing_redirect",
+  "description": "Signed-out visitors see an empty notes page instead of being sent to sign in",
+  "source": "rule",
+  "edits": [
+    {
+      "file": "src/app/notes/page.tsx",
+      "find": "if (!session) redirect(\"/sign-in\");\n  const notes = await listNotes(session.user.id);",
+      "replace": "const notes = session ? await listNotes(session.user.id) : [];"
+    }
+  ]
+}

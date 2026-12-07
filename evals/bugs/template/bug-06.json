@@ -1,0 +1,13 @@
+{
+  "id": "bug-06",
+  "class": "broken_migration",
+  "description": "Migration creates the column under a different name than the schema expects",
+  "source": "rule",
+  "edits": [
+    {
+      "file": "drizzle/0000_init.sql",
+      "find": "\t\"body\" text NOT NULL,",
+      "replace": "\t\"content\" text NOT NULL,"
+    }
+  ]
+}

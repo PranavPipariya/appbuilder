@@ -1,0 +1,236 @@
+"""Deploy targets behind one interface (brief §7.3): Fly.io (parity) and Vercel (ecosystem),
+both on Neon Postgres with a database branch per preview.
+
+Provider credentials live in ~/.appbuilder/deploy.env (FLY_API_TOKEN, VERCEL_TOKEN,
+NEON_API_KEY), are read by the harness only, and are passed only to the provider CLI / API
+calls here — never to a project container. All provider commands are in this file so they can
+be adjusted in one place; they were written against Vercel CLI 46 (checked) and the Fly and Neon
+interfaces as documented (not exercised: no accounts yet).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Protocol
+
+from dotenv import dotenv_values
+
+from ..config import HOME, TEMPLATE_DIR, clean_env
+from ..redact import REDACTOR
+from ..workspace import Project
+
+DEPLOY_ENV = HOME / "deploy.env"
+
+
+def deploy_secrets() -> dict[str, str]:
+    vals = {k: v for k, v in (dotenv_values(DEPLOY_ENV) if DEPLOY_ENV.exists() else {}).items() if v}
+    for k in ("FLY_API_TOKEN", "VERCEL_TOKEN", "NEON_API_KEY"):
+        if os.environ.get(k):
+            vals[k] = os.environ[k]
+    for k, v in vals.items():
+        REDACTOR.add(k, v)
+    return vals
+
+
+class DeployError(RuntimeError):
+    pass
+
+
+def _cli(args: list[str], *, env: dict[str, str], input: str | None = None, timeout: int = 900, cwd: Path | None = None) -> str:
+    p = subprocess.run(args, capture_output=True, text=True, env=env, input=input, timeout=timeout, cwd=cwd)
+    out = REDACTOR.text((p.stdout or "") + (p.stderr or ""))
+    if p.returncode != 0:
+        raise DeployError(f"`{' '.join(args[:3])}` failed: {out[-800:]}")
+    return out
+
+
+@dataclass
+class Preflight:
+    ok: bool
+    account: str = ""
+    problems: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Env:
+    kind: str                 # preview | production
+    url: str
+    app: str
+    db_branch: str | None = None
+    database_url: str | None = None   # direct (non-pooled) URL for migrations; never shown
+
+
+# ------------------------------------------------------------------ Neon
+
+class Neon:
+    API = "https://console.neon.tech/api/v2"
+
+    def __init__(self, api_key: str) -> None:
+        self.key = api_key
+
+    def _req(self, method: str, path: str, body: dict | None = None) -> dict:
+        req = urllib.request.Request(self.API + path, method=method, data=json.dumps(body).encode() if body else None,
+                                     headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json", "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.loads(r.read() or b"{}")
+
+    def create_project(self, name: str) -> dict:
+        d = self._req("POST", "/projects", {"project": {"name": name, "pg_version": 18}})
+        return {"project_id": d["project"]["id"], "branch_id": d["branch"]["id"], "uri": d["connection_uris"][0]["connection_uri"]}
+
+    def create_branch(self, project_id: str, name: str, parent_id: str | None = None) -> dict:
+        branch: dict = {"name": name}
+        if parent_id:
+            branch["parent_id"] = parent_id
+        d = self._req("POST", f"/projects/{project_id}/branches", {"branch": branch, "endpoints": [{"type": "read_write"}]})
+        uri = d["connection_uris"][0]["connection_uri"]
+        return {"branch_id": d["branch"]["id"], "uri": uri, "pooled_uri": _pooled(uri)}
+
+    def delete_branch(self, project_id: str, branch_id: str) -> None:
+        self._req("DELETE", f"/projects/{project_id}/branches/{branch_id}")
+
+    def find_branch(self, project_id: str, name: str) -> dict | None:
+        d = self._req("GET", f"/projects/{project_id}/branches")
+        return next((b for b in d.get("branches", []) if b.get("name") == name), None)
+
+
+def _pooled(uri: str) -> str:
+    # Neon's pooled endpoint is the same host with -pooler after the endpoint id.
+    return re.sub(r"@(ep-[^.]+)\.", r"@\1-pooler.", uri, count=1)
+
+
+# ------------------------------------------------------------------ targets
+
+class DeployTarget(Protocol):
+    name: str
+
+    def preflight(self) -> Preflight: ...
+    def provision(self, project: Project) -> dict: ...
+    def deploy_preview(self, project: Project, sha: str, database_url: str) -> Env: ...
+    def deploy_production(self, project: Project, sha: str, database_url: str) -> Env: ...
+    def teardown_preview(self, env: Env) -> None: ...
+    def attach_domain(self, env: Env, domain: str) -> list[str]: ...
+
+
+class VercelTarget:
+    """Vercel: native Next.js, preview URLs; the preview is the authoritative verification env."""
+
+    name = "vercel"
+
+    def __init__(self, secrets: dict[str, str]) -> None:
+        self.token = secrets.get("VERCEL_TOKEN", "")
+        self.env = clean_env(VERCEL_TOKEN=self.token) if self.token else clean_env()
+
+    def preflight(self) -> Preflight:
+        if not self.token:
+            return Preflight(ok=False, problems=["no VERCEL_TOKEN in ~/.appbuilder/deploy.env"])
+        try:
+            who = _cli(["vercel", "whoami"], env=self.env, timeout=60).strip().splitlines()[-1]
+            return Preflight(ok=True, account=who)
+        except (DeployError, FileNotFoundError) as e:
+            return Preflight(ok=False, problems=[str(e)])
+
+    def provision(self, project: Project) -> dict:
+        _cli(["vercel", "link", "--yes", "--project", project.slug], env=self.env, cwd=project.app)
+        return {"vercel_project": project.slug}
+
+    def _set_env(self, project: Project, name: str, value: str, target: str) -> None:
+        subprocess.run(["vercel", "env", "rm", name, target, "--yes"], capture_output=True, text=True, env=self.env, cwd=project.app)
+        _cli(["vercel", "env", "add", name, target], env=self.env, input=value, cwd=project.app)
+
+    def _deploy(self, project: Project, database_url: str, prod: bool) -> str:
+        target = "production" if prod else "preview"
+        self._set_env(project, "DATABASE_URL", _pooled(database_url), target)
+        for k, v in project.secrets().items():
+            self._set_env(project, k, v, target)
+        out = _cli(["vercel", "deploy", "--yes", *(["--prod"] if prod else [])], env=self.env, cwd=project.app)
+        urls = re.findall(r"https://[a-z0-9.-]+\.vercel\.app", out)
+        if not urls:
+            raise DeployError(f"no deployment URL in vercel output: {out[-300:]}")
+        return urls[-1]
+
+    def deploy_preview(self, project: Project, sha: str, database_url: str) -> Env:
+        return Env(kind="preview", url=self._deploy(project, database_url, False), app=project.slug)
+
+    def deploy_production(self, project: Project, sha: str, database_url: str) -> Env:
+        return Env(kind="production", url=self._deploy(project, database_url, True), app=project.slug)
+
+    def teardown_preview(self, env: Env) -> None:
+        subprocess.run(["vercel", "remove", env.url, "--yes"], capture_output=True, text=True, env=self.env)
+
+    def attach_domain(self, env: Env, domain: str) -> list[str]:
+        out = _cli(["vercel", "domains", "add", domain, env.app], env=self.env)
+        return [l.strip() for l in out.splitlines() if re.search(r"\b(A|CNAME|TXT)\b", l)]
+
+
+class FlyTarget:
+    """Fly.io: the same image that was verified locally is the image that ships."""
+
+    name = "fly"
+
+    def __init__(self, secrets: dict[str, str], org: str = "personal") -> None:
+        self.token = secrets.get("FLY_API_TOKEN", "")
+        self.env = clean_env(FLY_API_TOKEN=self.token) if self.token else clean_env()
+        self.org = org
+
+    def preflight(self) -> Preflight:
+        if not self.token:
+            return Preflight(ok=False, problems=["no FLY_API_TOKEN in ~/.appbuilder/deploy.env"])
+        try:
+            who = _cli(["fly", "auth", "whoami"], env=self.env, timeout=60).strip().splitlines()[-1]
+            return Preflight(ok=True, account=who)
+        except (DeployError, FileNotFoundError) as e:
+            return Preflight(ok=False, problems=[str(e)])
+
+    def fly_toml(self, app: str) -> str:
+        return (f'app = "{app}"\nprimary_region = "iad"\n\n[deploy]\n  release_command = "pnpm db:migrate"\n\n'
+                '[processes]\n  web = "pnpm start -p 3000 -H 0.0.0.0"\n\n[http_service]\n  internal_port = 3000\n'
+                '  force_https = true\n  processes = ["web"]\n  auto_stop_machines = "stop"\n  min_machines_running = 0\n')
+
+    def provision(self, project: Project) -> dict:
+        _cli(["fly", "apps", "create", project.slug, "--org", self.org], env=self.env)
+        return {"fly_app": project.slug}
+
+    def build_image(self, project: Project, sha: str, app: str) -> str:
+        tag = f"registry.fly.io/{app}:{sha[:12]}"
+        _cli(["docker", "build", "-q", "-t", tag, "-f", str(TEMPLATE_DIR / "docker" / "prod.Dockerfile"), str(project.app)], env=clean_env(), timeout=1800)
+        return tag
+
+    def _deploy(self, project: Project, app: str, sha: str, database_url: str) -> str:
+        cfg = project.harness / "deploy" / f"fly-{app}.toml"
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        cfg.write_text(self.fly_toml(app))
+        secrets = {"DATABASE_URL": database_url, **project.secrets(), "BETTER_AUTH_URL": f"https://{app}.fly.dev"}
+        _cli(["fly", "secrets", "import", "-a", app, "--stage"], env=self.env, input="".join(f"{k}={v}\n" for k, v in secrets.items()))
+        tag = self.build_image(project, sha, app)
+        _cli(["fly", "auth", "docker"], env=self.env)
+        _cli(["docker", "push", tag], env=clean_env(), timeout=1800)
+        _cli(["fly", "deploy", "-a", app, "-c", str(cfg), "--image", tag, "--yes"], env=self.env, timeout=1800)
+        return f"https://{app}.fly.dev"
+
+    def deploy_preview(self, project: Project, sha: str, database_url: str) -> Env:
+        app = f"{project.slug}-pr-{sha[:7]}"
+        subprocess.run(["fly", "apps", "create", app, "--org", self.org], capture_output=True, text=True, env=self.env)
+        return Env(kind="preview", url=self._deploy(project, app, sha, database_url), app=app)
+
+    def deploy_production(self, project: Project, sha: str, database_url: str) -> Env:
+        return Env(kind="production", url=self._deploy(project, project.slug, sha, database_url), app=project.slug)
+
+    def teardown_preview(self, env: Env) -> None:
+        subprocess.run(["fly", "apps", "destroy", env.app, "--yes"], capture_output=True, text=True, env=self.env)
+
+    def attach_domain(self, env: Env, domain: str) -> list[str]:
+        _cli(["fly", "certs", "add", domain, "-a", env.app], env=self.env)
+        out = _cli(["fly", "certs", "show", domain, "-a", env.app], env=self.env)
+        return [l.strip() for l in out.splitlines() if re.search(r"\b(A|AAAA|CNAME)\b", l)]
+
+
+def make_target(name: str, secrets: dict[str, str] | None = None) -> DeployTarget:
+    secrets = deploy_secrets() if secrets is None else secrets
+    return FlyTarget(secrets) if name == "fly" else VercelTarget(secrets)

@@ -1,0 +1,13 @@
+{
+  "id": "bug-07",
+  "class": "input_crash",
+  "description": "Server action validation throws on bad input (500 page)",
+  "source": "rule",
+  "edits": [
+    {
+      "file": "src/app/notes/page.tsx",
+      "find": "const parsed = NoteInput.safeParse({ body: formData.get(\"body\") });\n  if (!parsed.success) return;\n  await createNote(userId, parsed.data);",
+      "replace": "await createNote(userId, { body: formData.get(\"body\") });"
+    }
+  ]
+}

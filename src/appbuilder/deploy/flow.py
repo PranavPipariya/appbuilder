@@ -1,0 +1,268 @@
+"""The deploy flow (brief §5.10 operational intent, §6.11 preview → approval → production).
+
+1. Operational card on the first deploy: target (irreversible, waits for the user), database,
+   secrets by name, pending migrations, the privacy model, optional domain.
+2. Preflight: provider CLIs authenticated, Neon key present.
+3. Pre-deploy gate: latest verification passed at HEAD, negative (security) checks present and
+   green, no secrets in tracked files, migration dry-run on a throwaway Neon branch.
+4. Preview deploy with its own Neon branch, then a smoke test with a synthetic user.
+5. Approval card (names, never values; DB actions; irreversible steps; the preview's verdict).
+6. Production deploy, smoke test, preview teardown, optional custom domain with DNS/TLS wait.
+Every provider side effect goes through the operation journal (A#19).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import subprocess
+import time
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Awaitable, Callable
+
+from ..checks import RunReport
+from ..config import clean_env
+from ..ledger import Ledger
+from ..redact import _PATTERNS
+from ..stack import Stack
+from ..workspace import Project
+from .journal import Journal
+from .targets import DeployError, DeployTarget, Env, Neon, deploy_secrets, make_target
+
+Ask = Callable[[str], Awaitable[str]]
+Say = Callable[[str], None]
+
+
+@dataclass
+class GateResult:
+    ok: bool
+    problems: list[str] = field(default_factory=list)
+
+
+def predeploy_gate(project: Project, report: RunReport | None) -> GateResult:
+    problems: list[str] = []
+    head = project.head()
+    if report is None:
+        problems.append("no verification run yet: build and verify first")
+    else:
+        if report.git_sha != head:
+            problems.append(f"the latest verification ran at {report.git_sha[:8]}, but HEAD is {head[:8]}: verify again")
+        if not report.overall_ok:
+            problems.append("the latest verification did not pass")
+        negatives = [c for c in report.checks if c.kind == "negative"]
+        if not negatives:
+            problems.append("security pass: no negative authorization checks exist")
+        elif any(c.status != "pass" for c in negatives):
+            problems.append("security pass: a negative authorization check is failing")
+    tracked = project.git("ls-files").splitlines()
+    for f in tracked:
+        if re.search(r"(^|/)\.env(\.|$)", f) and not f.endswith(".example"):
+            problems.append(f"secret scan: {f} is committed")
+            continue
+        p = project.app / f
+        if p.suffix in (".png", ".ico", ".jpg", ".woff", ".woff2") or not p.is_file() or p.stat().st_size > 500_000:
+            continue
+        text = p.read_text(errors="ignore")
+        for pat in _PATTERNS:
+            if pat.search(text) and "example" not in pat.pattern:
+                problems.append(f"secret scan: {f} contains something shaped like a secret ({pat.pattern[:24]}…)")
+                break
+    return GateResult(ok=not problems, problems=problems)
+
+
+def run_migrations(stack: Stack, database_url: str) -> str:
+    """Apply migrations in a one-off container (never the builder's long-lived sandbox)."""
+    env = {**stack._env(), "DATABASE_URL": database_url}
+    p = subprocess.run(["docker", "compose", "-p", stack.name, "-f", str(stack.project.root / "compose.yaml"),
+                        "run", "--rm", "--no-deps", "-e", "DATABASE_URL", "web", "pnpm", "db:migrate"],
+                       capture_output=True, text=True, env=env, timeout=600)
+    if p.returncode != 0:
+        raise DeployError(f"migrations failed: {(p.stdout + p.stderr)[-600:]}")
+    return "migrations applied"
+
+
+SMOKE_JS = r"""
+  const res = { routes: [], api: [], signup: null };
+  for (const r of %(pages)s) {
+    try { const resp = await page.goto(r, { timeout: 45000 }); res.routes.push([r, resp ? resp.status() : 0]); }
+    catch (e) { res.routes.push([r, String(e.message).slice(0, 80)]); }
+  }
+  for (const a of %(apis)s) {
+    try { const resp = await page.request.get(a); res.api.push([a, resp.status()]); } catch (e) { res.api.push([a, "error"]); }
+  }
+  if (%(signup)s) { try { res.signup = await signUp(page); } catch (e) { res.signup = "failed: " + String(e.message).slice(0, 120); } }
+  return res;
+"""
+
+
+def smoke(stack: Stack, base_url: str) -> tuple[bool, str]:
+    """Non-destructive smoke test against a deployed URL, with a synthetic user."""
+    from ..runnerjs import browser_script, run_node
+    from ..supervise import discover_routes
+    static, _ = discover_routes(stack.project.app)
+    pages = [r for r in static if not r.startswith("/api")]
+    apis = [r for r in static if r.startswith("/api") and "/auth" not in r]
+    body = SMOKE_JS % {"pages": json.dumps(pages), "apis": json.dumps(apis), "signup": "true" if "/sign-up" in pages else "false"}
+    script = browser_script(body).replace('process.env.APP_URL || "http://web:3000"', json.dumps(base_url))
+    code, out = run_node(stack, script, timeout=300)
+    line = next((l for l in reversed(out.splitlines()) if l.startswith("__RESULT__")), None)
+    if not line:
+        return False, f"smoke script failed: {out[-300:]}"
+    res = json.loads(line[len("__RESULT__"):])
+    bad = [f"{r} → {s}" for r, s in res.get("routes", []) if not (isinstance(s, int) and s < 500)]
+    bad += [f"{a} → {s} (expected 401 signed out)" for a, s in res.get("api", []) if s != 401]
+    if isinstance(res.get("signup"), str) and res["signup"].startswith("failed"):
+        bad.append(f"synthetic user sign-up {res['signup']}")
+    if res.get("__error"):
+        bad.append(res["__error"][:200])
+    summary = f"{len(res.get('routes', []))} pages, {len(res.get('api', []))} API routes, synthetic user {'ok' if not bad else '…'}"
+    return not bad, summary + ("" if not bad else "; " + "; ".join(bad[:6]))
+
+
+def remove_synthetic_users(database_url: str) -> None:
+    subprocess.run(["docker", "run", "--rm", "-e", "PGURL", "postgres:18-alpine", "sh", "-c",
+                    "psql \"$PGURL\" -c \"DELETE FROM \\\"user\\\" WHERE email LIKE 'probe-%@example.test'\""],
+                   capture_output=True, text=True, env={**clean_env(), "PGURL": database_url}, timeout=120)
+
+
+@dataclass
+class DeployOutcome:
+    ok: bool
+    stage: str
+    message: str
+    preview: Env | None = None
+    production: Env | None = None
+
+
+class DeployFlow:
+    def __init__(self, project: Project, stack: Stack, ledger: Ledger, *, ask: Ask, say: Say,
+                 secrets: dict[str, str] | None = None, target: DeployTarget | None = None, neon: Neon | None = None,
+                 smoke_fn=smoke, migrate_fn=run_migrations, cleanup_fn=remove_synthetic_users,
+                 report_loader: Callable[[], RunReport | None] | None = None) -> None:
+        self.project, self.stack, self.ledger, self.ask, self.say = project, stack, ledger, ask, say
+        self.secrets = deploy_secrets() if secrets is None else secrets
+        self._target, self._neon = target, neon
+        self.smoke_fn, self.migrate_fn, self.cleanup_fn = smoke_fn, migrate_fn, cleanup_fn
+        self.journal = Journal(project.harness / "deploy" / "journal.jsonl")
+        self.report_loader = report_loader or self._latest_report
+
+    def _latest_report(self) -> RunReport | None:
+        p = self.project.harness / "runs" / "latest_run_report.json"
+        return RunReport.model_validate_json(p.read_text()) if p.exists() else None
+
+    async def operational_card(self) -> dict | None:
+        meta = self.project.meta.get("deploy")
+        if meta:
+            return meta
+        privacy = [e.statement for e in self.ledger.by_status("approved", "done") if e.category == "privacy"]
+        migrations = sorted(p.name for p in (self.project.app / "drizzle").glob("*.sql"))
+        self.say("\n".join([
+            "First deploy — these decisions must not be guessed:",
+            "  target      fly (recommended: the image verified locally is the image that ships) · vercel (native Next.js previews)",
+            "  database    Neon Postgres 18, one branch per preview",
+            f"  secrets     {', '.join(self.project.secrets()) or 'none'} (names only; values go straight to the provider)",
+            f"  migrations  {len(migrations)} file(s), applied on deploy; dry-run on a throwaway branch first",
+            f"  privacy     {privacy[0] if privacy else 'no privacy rule in the ledger — consider adding one before going live'}",
+        ]))
+        target = (await self.ask("Target? fly / vercel (this is irreversible, so it waits for you)")).strip().lower()
+        if target not in ("fly", "vercel"):
+            self.say("Deploy cancelled: no target chosen.")
+            return None
+        domain = (await self.ask("Custom domain? Type it, or press Enter for none")).strip() or None
+        meta = {"target": target, "domain": domain}
+        self.project.update_meta(deploy=meta)
+        return meta
+
+    async def run(self) -> DeployOutcome:
+        meta = await self.operational_card()
+        if not meta:
+            return DeployOutcome(False, "card", "no target chosen")
+        target = self._target or make_target(meta["target"], self.secrets)
+        pre = await asyncio.to_thread(target.preflight)
+        problems = list(pre.problems)
+        if not self.secrets.get("NEON_API_KEY") and self._neon is None:
+            problems.append("no NEON_API_KEY in ~/.appbuilder/deploy.env")
+        if problems:
+            return DeployOutcome(False, "preflight", "Can't deploy yet: " + "; ".join(problems))
+        neon = self._neon or Neon(self.secrets["NEON_API_KEY"])
+
+        gate = await asyncio.to_thread(predeploy_gate, self.project, self.report_loader())
+        if not gate.ok:
+            return DeployOutcome(False, "gate", "Pre-deploy gate failed: " + "; ".join(gate.problems))
+        sha = self.project.head()
+        j = self.journal
+
+        db = await asyncio.to_thread(j.run, "neon:project", "provision_db", {"name": self.project.slug},
+                                     lambda: neon.create_project(self.project.slug))
+        await asyncio.to_thread(j.run, f"provision:{target.name}", "provision", {}, lambda: target.provision(self.project))
+
+        dry = await asyncio.to_thread(j.run, f"neon:dry:{sha}", "create_branch", {"name": f"migrate-{sha[:7]}"},
+                                      lambda: neon.create_branch(db["project_id"], f"migrate-{sha[:7]}", db["branch_id"]))
+        try:
+            await asyncio.to_thread(self.migrate_fn, self.stack, dry["uri"])
+        except DeployError as e:
+            return DeployOutcome(False, "migration dry-run", str(e))
+        finally:
+            await asyncio.to_thread(j.run, f"neon:dry-del:{sha}", "delete_branch", {"branch": dry["branch_id"]},
+                                    lambda: neon.delete_branch(db["project_id"], dry["branch_id"]))
+        self.say("✓ pre-deploy gate: verified at HEAD, security checks green, no committed secrets, migration dry-run ok")
+
+        pv_db = await asyncio.to_thread(j.run, f"neon:preview:{sha}", "create_branch", {"name": f"preview-{sha[:7]}"},
+                                        lambda: neon.create_branch(db["project_id"], f"preview-{sha[:7]}", db["branch_id"]))
+        await asyncio.to_thread(self.migrate_fn, self.stack, pv_db["uri"])
+        preview_key = f"preview:{target.name}:{sha}"
+        pv = await asyncio.to_thread(j.run, preview_key, "deploy_preview", {"sha": sha},
+                                     lambda: target.deploy_preview(self.project, sha, pv_db["uri"]).__dict__)
+        preview = Env(**pv)
+        ok, summary = await asyncio.to_thread(self.smoke_fn, self.stack, preview.url)
+        await asyncio.to_thread(self.cleanup_fn, pv_db["uri"])
+        self.say(f"{'✓' if ok else '✗'} preview {preview.url} · {summary}")
+
+        names = ", ".join(["DATABASE_URL", *self.project.secrets()])
+        migrations = sorted(p.name for p in (self.project.app / "drizzle").glob("*.sql"))
+        answer = (await self.ask(
+            f"Deploy to production on {target.name}? env vars: {names} (values never shown) · database: apply "
+            f"{len(migrations)} migration file(s) to the production branch · irreversible: production data changes · "
+            f"preview verdict: {'PASS' if ok else 'FAIL'}. [y/N]")).strip().lower()
+        if not ok or not answer.startswith("y"):
+            await self._teardown(j, target, preview, preview_key, neon, db, pv_db)
+            return DeployOutcome(False, "approval", "Not deployed to production." + ("" if ok else " The preview smoke test failed."), preview=preview)
+
+        if target.name == "vercel":
+            await asyncio.to_thread(j.run, f"migrate:prod:{sha}", "migrate", {"sha": sha}, lambda: self.migrate_fn(self.stack, db["uri"]))
+        pr = await asyncio.to_thread(j.run, f"prod:{target.name}:{sha}", "deploy_production", {"sha": sha},
+                                     lambda: target.deploy_production(self.project, sha, db["uri"]).__dict__)
+        prod = Env(**pr)
+        ok, summary = await asyncio.to_thread(self.smoke_fn, self.stack, prod.url)
+        await asyncio.to_thread(self.cleanup_fn, db["uri"])
+        self.say(f"{'✓' if ok else '✗'} production {prod.url} · {summary}")
+        await self._teardown(j, target, preview, preview_key, neon, db, pv_db)
+        if meta.get("domain") and ok:
+            await self._domain(target, prod, meta["domain"])
+        return DeployOutcome(ok, "production", f"Live at {prod.url}" if ok else f"Deployed, but the production smoke test failed: {summary}",
+                             preview=preview, production=prod)
+
+    async def _teardown(self, j: Journal, target, preview: Env, preview_key: str, neon: Neon, db: dict, pv_db: dict) -> None:
+        await asyncio.to_thread(j.run, f"teardown:{preview_key}", "teardown_preview", {"preview_key": preview_key},
+                                lambda: target.teardown_preview(preview))
+        await asyncio.to_thread(j.run, f"neon:preview-del:{pv_db['branch_id']}", "delete_branch", {"branch": pv_db["branch_id"]},
+                                lambda: neon.delete_branch(db["project_id"], pv_db["branch_id"]))
+
+    async def _domain(self, target, prod: Env, domain: str, wait_s: int = 900) -> None:
+        records = await asyncio.to_thread(target.attach_domain, prod, domain)
+        self.say("Add these DNS records at your registrar:\n" + "\n".join(f"  {r}" for r in records))
+        deadline = time.time() + wait_s
+        while time.time() < deadline:
+            try:
+                with urllib.request.urlopen(f"https://{domain}/", timeout=10) as r:
+                    if r.status < 500:
+                        ok, summary = await asyncio.to_thread(self.smoke_fn, self.stack, f"https://{domain}")
+                        self.say(f"{'✓' if ok else '✗'} https://{domain} is live (DNS + TLS) · {summary}")
+                        return
+            except Exception:
+                pass
+            await asyncio.sleep(20)
+        self.say(f"https://{domain} isn't live yet; DNS can take a while. Run /deploy again later to re-check.")

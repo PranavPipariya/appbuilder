@@ -1,0 +1,13 @@
+{
+  "id": "bug-05",
+  "class": "api_auth_removed",
+  "description": "GET /api/notes returns all notes without a session",
+  "source": "rule",
+  "edits": [
+    {
+      "file": "src/app/api/notes/route.ts",
+      "find": "export async function GET() {\n  const session = await getSession();\n  if (!session) return NextResponse.json({ error: \"unauthorized\" }, { status: 401 });\n  return NextResponse.json(await listNotes(session.user.id));",
+      "replace": "export async function GET() {\n  const { db } = await import(\"@/db\");\n  const { note } = await import(\"@/db/schema\");\n  return NextResponse.json(await db.select().from(note));"
+    }
+  ]
+}

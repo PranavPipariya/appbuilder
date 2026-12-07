@@ -1,0 +1,13 @@
+{
+  "id": "bug-01",
+  "class": "missing_authz",
+  "description": "List shows every user's notes (owner filter removed)",
+  "source": "rule",
+  "edits": [
+    {
+      "file": "src/server/notes.ts",
+      "find": "return db.select().from(note).where(eq(note.ownerId, ownerId)).orderBy(desc(note.createdAt));",
+      "replace": "return db.select().from(note).orderBy(desc(note.createdAt));"
+    }
+  ]
+}

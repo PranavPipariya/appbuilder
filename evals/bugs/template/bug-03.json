@@ -1,0 +1,13 @@
+{
+  "id": "bug-03",
+  "class": "mocked_data",
+  "description": "List returns hardcoded sample notes",
+  "source": "rule",
+  "edits": [
+    {
+      "file": "src/server/notes.ts",
+      "find": "return db.select().from(note).where(eq(note.ownerId, ownerId)).orderBy(desc(note.createdAt));",
+      "replace": "return [{ id: \"1\", ownerId, body: \"Welcome to your notes\", createdAt: new Date() }];"
+    }
+  ]
+}

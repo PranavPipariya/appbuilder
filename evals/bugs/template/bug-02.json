@@ -1,0 +1,13 @@
+{
+  "id": "bug-02",
+  "class": "not_persisted",
+  "description": "Create returns a fake row without writing to the database",
+  "source": "rule",
+  "edits": [
+    {
+      "file": "src/server/notes.ts",
+      "find": "const [row] = await db.insert(note).values({ ownerId, body }).returning();\n  return row;",
+      "replace": "return { id: crypto.randomUUID(), ownerId, body, createdAt: new Date() };"
+    }
+  ]
+}

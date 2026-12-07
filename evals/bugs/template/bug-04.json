@@ -1,0 +1,13 @@
+{
+  "id": "bug-04",
+  "class": "removed_handler",
+  "description": "The add-note form no longer submits anything",
+  "source": "rule",
+  "edits": [
+    {
+      "file": "src/app/notes/page.tsx",
+      "find": "<form action={addNote}",
+      "replace": "<form"
+    }
+  ]
+}

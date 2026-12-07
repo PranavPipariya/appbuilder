@@ -34,6 +34,7 @@ from .review import latest_report, render_report, revert_change, review_turn
 from .scope import Scope, ScopeGuard, resolve_edit
 from .escalate import Escalation
 from .explorer import explore, judge_screens
+from .deploy.flow import DeployFlow
 from .redact import REDACTOR
 from .stack import Stack, StackError
 from .supervise import Supervisor
@@ -50,7 +51,7 @@ from .workspace import Project
 ACCENT = "#8B5CF6"
 THREAD = {"configurable": {"thread_id": "main"}, "recursion_limit": 500}
 LATER = {
-    "/deploy": 8,
+
 }
 HELP = [
     ("/status", "project, services, ledger summary, git head"),
@@ -64,7 +65,7 @@ HELP = [
     ("/plan <request>", "plan a new feature with a plan card; /plan alone shows the approved plan"),
     ("/decisions", "full decision report for the last turn; /revert N reverts unrequested change N"),
     ("/explore /judge", "exploring verifier (finds unlisted bugs) · advisory screenshot judge"),
-    ("/deploy", "preview → approval → production (Phase 8)"),
+    ("/deploy", "operational card → pre-deploy gate → verified preview → your approval → production → smoke test"),
     ("/quit", "leave; the project and its history are kept (`appbuilder resume <name>`)"),
 ]
 
@@ -270,6 +271,23 @@ class Session:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
         self.console.print(f"[dim]Saved. Resume with: appbuilder resume {self.project.slug}[/]")
+
+    async def deploy_turn(self) -> None:
+        self.phase, self.activity = "deploy", "deploying"
+        self.tracer.phase = "deploy"
+        try:
+            flow = DeployFlow(self.project, self.stack, self.ledger, ask=self.ask,
+                              say=lambda m: self.console.print(Text(REDACTOR.text(m))))
+            out = await flow.run()
+            style = "green" if out.ok else "yellow"
+            self.console.print(Panel(E(out.message), title=f"deploy · {out.stage}", title_align="left", border_style=style))
+        except asyncio.CancelledError:
+            self.console.print("[yellow]■ deploy interrupted; the journal makes a re-run safe (nothing runs twice)[/]")
+        except Exception as e:
+            self.console.print(f"[red]✗ deploy failed: {type(e).__name__}: {E(REDACTOR.text(str(e))[:400])}[/]")
+        finally:
+            self.phase, self.activity = "build", "idle"
+            self.tracer.phase = "build"
 
     # ---- exploration and the advisory judge
     async def post_verify(self, *, explore_probes: int = 3, judge: bool = True) -> None:
@@ -605,6 +623,11 @@ class Session:
                     self.console.print(Panel(
                         f"[bold]{c.get('goal', '')}[/]\npages: {', '.join(r['path'] for r in c.get('routes', []))}\n"
                         f"ledger: {self.ledger.summary()} (use /intent for every entry)", title="approved plan", border_style=ACCENT))
+        elif cmd == "/deploy":
+            if self.task and not self.task.done():
+                self.console.print("[dim]Wait for the current run to finish (or press Esc).[/]")
+            else:
+                self.task = asyncio.create_task(self.deploy_turn())
         elif cmd in ("/explore", "/judge"):
             if self.task and not self.task.done():
                 self.console.print("[dim]Wait for the current run to finish (or press Esc).[/]")
