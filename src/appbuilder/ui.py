@@ -165,6 +165,13 @@ class Session:
                 self.story.on_event(ev)
             except Exception:
                 pass
+        if (ev.get("type") == "tool_call" and ev.get("tool") == "preview_url" and "preview: http" in str(ev.get("result_head", ""))
+                and self.live.running and not getattr(self, "_preview_announced", False)):
+            # The first build that boots: show the app now, while it's being checked (feels like Lovable: you see it early).
+            self._preview_announced = True
+            self.console.print(Text.from_markup(
+                f"  [bold {ACCENT}]◆ your app is up[/]  [bold #5c9cf5]http://localhost:{self.project.meta['port']}[/]"
+                "  [dim]open it while I check it; it keeps updating[/]"))
         if ev.get("type") == "model_start":
             self.activity = f"{role} thinking"
         elif ev.get("type") == "tool_start":
@@ -504,6 +511,7 @@ class Session:
 
     async def run_turn(self, text: str, *, plan_build: bool = False) -> None:
         self.builder_boost.reset()   # the cheap model gets the first try every turn
+        self._preview_announced = False
         self.tracer.new_run()
         self.run_started = time.time()
         self.activity = "starting"
