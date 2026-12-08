@@ -1265,7 +1265,8 @@ class VerificationRunner:
             write_json(self.project.harness / "acceptance" / "untestable.json", skip)
         write_json(self.project.harness / "runs" / run_id / "tester.json", {
             "frozen": outcome.frozen, "untestable": outcome.untestable, "flaky": outcome.flaky,
-            "unreported": outcome.unreported, "probes": [p.__dict__ for p in outcome.probes]})
+            "unreported": outcome.unreported, "rejected": getattr(outcome, "rejected", {}),
+            "probes": [p.__dict__ for p in outcome.probes]})
         self.progress("tester", "ok", outcome.summary())
         return True
 

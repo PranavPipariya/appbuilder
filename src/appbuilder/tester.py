@@ -99,6 +99,30 @@ LOOK_JS = r"""
   return { status: resp ? resp.status() : null, url: page.url(), items };
 """
 
+EXPLORE_JS = r"""
+  const snap = async (pg) => {
+    await pg.waitForLoadState("networkidle").catch(() => {});
+    return await pg.evaluate(() => {
+      const items = [];
+      for (const el of document.querySelectorAll("a,button,input,select,textarea,[role],h1,h2,h3,[data-testid]")) {
+        if (items.length >= 80) break;
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) continue;
+        items.push({tag: el.tagName.toLowerCase(), role: el.getAttribute("role") || "", name: (el.getAttribute("aria-label") || el.innerText || el.getAttribute("placeholder") || "").trim().replace(/\s+/g, " ").slice(0, 60),
+                    testid: el.getAttribute("data-testid") || "", disabled: !!el.disabled || el.getAttribute("aria-disabled") === "true"});
+      }
+      return { url: location.href, text: document.body.innerText.replace(/\n{2,}/g, "\n").slice(0, 1500), items };
+    });
+  };
+  const pages = {};
+  const watch = (name, pg) => { pages[name] = pg; };
+  watch("main", page);
+  %(body)s
+  const out = {};
+  for (const [name, pg] of Object.entries(pages)) { try { out[name] = await snap(pg); } catch (e) { out[name] = { error: String(e).slice(0, 200) }; } }
+  return out;
+"""
+
 PROBE_JS = r"""
   %(body)s
   return { ok: true };
@@ -110,6 +134,11 @@ or any earlier tests, on purpose.
 
 Tools:
 - `look(route, signed_in)`: the visible elements of a page: [tag, role, type-or-href, label/text, test id].
+- `explore(steps)`: run some steps ONCE and see the result. It returns each watched page's URL, visible text and
+  elements (role, name, test id, disabled). `steps` is JavaScript like a check body; `page` is watched as "main",
+  and `watch("guest", p2)` adds another page, e.g. a second user. Use it to learn how the app behaves after
+  actions (after creating something, after a second user joins) BEFORE writing the check. It is free: it is
+  never counted, never frozen, and never shown to anyone. Never use `try_check` to dump or debug a page.
 - `try_check(requirement_id, expectation, body, negative, variant_body)`: runs your check TWICE against a clean
   copy of the app (fresh database, production build) and tells you if it passed twice, failed twice or was
   flaky. `body` is JavaScript inside an async function with `page`, `context`, `browser`, `base` (the app URL),
@@ -122,6 +151,8 @@ Tools:
   or emoji in a name, a long value, a second record.
 
 Rules:
+0. Learn first, check once: `look`/`explore` until you know the words and states on the page, then write the
+   check. A `try_check` is a real check, not a debugging step.
 1. Write each check from the requirement first, then run it. `expectation` says in one plain sentence what a
    user should see, e.g. "after adding a book and reloading, the book is still listed under Want to read".
 2. Find things like a person does: roles, labels, visible text. Use `look` first to learn the words on the
@@ -157,6 +188,21 @@ class TesterReport(BaseModel):
     results: list[RequirementResult]
 
 
+class FailureReview(BaseModel):
+    fault: Literal["app", "check", "unsure"] = Field(
+        description="app = the app doesn't do what the requirement says; check = the check is wrong (looks for a "
+                    "role/name/text the page doesn't use, bad timing, or expects more than the requirement)")
+    reason: str = Field(description="One plain sentence, citing what the page showed")
+
+
+REVIEW_PROMPT = """A QA check against a web app failed twice. Decide whose fault it is, using the page as it was
+at the moment the check failed. "app": the app really doesn't do what the requirement says (the element or
+behavior is missing or wrong). "check": the app does it, but the check looked for the wrong role, name or text,
+waited wrongly, or expected more than the requirement asks. "unsure" if the snapshot doesn't settle it. Be
+strict both ways: a failing check that is the check's fault would block the builder forever, and a real bug
+waved through would ship."""
+
+
 @dataclass
 class Probe:
     id: str
@@ -177,6 +223,7 @@ class TesterOutcome:
     untestable: dict[str, str] = field(default_factory=dict)
     flaky: list[str] = field(default_factory=list)          # requirement ids
     unreported: list[str] = field(default_factory=list)     # requirement ids the tester didn't settle
+    rejected: dict[str, str] = field(default_factory=dict)  # failing checks judged the check's fault, not frozen
     probes: list[Probe] = field(default_factory=list)
 
     def summary(self) -> str:
@@ -186,6 +233,8 @@ class TesterOutcome:
             parts.append(f"{len(self.flaky)} flaky (retried next run)")
         if self.untestable:
             parts.append(f"{len(self.untestable)} can't be checked from outside")
+        if self.rejected:
+            parts.append(f"{len(self.rejected)} sent back (the check was wrong, not the app)")
         return " · ".join(parts)
 
 
@@ -210,7 +259,7 @@ def split_groups(items: list, size: int = 5, max_groups: int = 4) -> list[list]:
 
 def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, env: dict[str, str], settings: Settings,
                     tracer: Tracer, model: BaseChatModel | None = None, runner=run_browser, group_size: int = 5,
-                    max_groups: int = 4) -> TesterOutcome:
+                    max_groups: int = 4, reviewer=None) -> TesterOutcome:
     """Check `requirements` against the running test environment and freeze what reproduced. Large plans are
     split into groups tested by parallel tester agents that share one browser pool and one freeze step."""
     project = stack.project
@@ -221,6 +270,7 @@ def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, 
     api = sorted(r for r in [*static, *dynamic] if r.startswith("/api") and not r.startswith("/api/auth"))
     probes: dict[str, Probe] = {}
     probes_lock = threading.Lock()
+    rejected: dict[str, str] = {}     # requirement → why its failing check was judged the check's fault
     browsers = threading.Semaphore(3)   # runner has 1 GB: three Chromiums at a time, shared by every group
 
     def run_once(body: str) -> dict:
@@ -233,6 +283,13 @@ def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, 
             out = runner(stack, LOOK_JS % {"route": json.dumps(route), "signed_in": "true" if signed_in else "false"},
                          env=env, helpers=PROBE_PRELUDE + HELPERS_JS, timeout=120)
         return json.dumps(out)[:7000]
+
+    def explore(steps: str) -> str:
+        """Run steps once and return what each watched page shows afterwards (URL, text, elements). Free; never frozen."""
+        with browsers:
+            out = runner(stack, EXPLORE_JS % {"body": steps}, env=env, helpers=PROBE_PRELUDE + HELPERS_JS, timeout=150)
+        tracer.write({"type": "tester_explore", "role": "tester", "error": str(out.get("__error", ""))[:200]})
+        return json.dumps(out)[:9000]
 
     def test_group(group: list[Entry], tag: str) -> list[RequirementResult]:
         wanted = {e.id for e in group}
@@ -262,9 +319,9 @@ def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, 
             extra = f" Variant: {probe.variant_outcome}." if probe.variant_outcome else ""
             return f"{probe.id}: {text}.{extra} {err[:500]}".strip()
 
-        tools = [StructuredTool.from_function(look), StructuredTool.from_function(try_check)]
+        tools = [StructuredTool.from_function(look), StructuredTool.from_function(explore), StructuredTool.from_function(try_check)]
         m, mw = role_stack("verifier", settings, tracer, model_override=model, trace_role="tester",
-                           model_call_limit=3 * budget + 10, tool_call_limit=4 * budget + 20)
+                           model_call_limit=5 * budget + 20, tool_call_limit=8 * budget + 30)
         agent = create_agent(model=m, tools=tools, middleware=mw, system_prompt=TESTER_PROMPT.replace("{budget}", str(budget)),
                              response_format=ToolStrategy(TesterReport))
         brief = {"app": goal, "pages": pages, "pages_needing_ids": [r for r in dynamic if not r.startswith("/api")],
@@ -274,7 +331,7 @@ def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, 
         know_how = guidance(" ".join(f"{e.title} {e.statement}" for e in group), "tester", "testing")
         content = json.dumps(brief) + (f"\n\nHow to test apps like this (skills):\n{know_how}" if know_how else "")
         report: TesterReport = agent.invoke({"messages": [{"role": "user", "content": content}]},
-                                            {"recursion_limit": 6 * budget + 40})["structured_response"]
+                                            {"recursion_limit": 12 * budget + 60})["structured_response"]
         return report.results
 
     groups = split_groups(requirements, group_size, max_groups)
@@ -282,7 +339,38 @@ def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, 
     with cf.ThreadPoolExecutor(max_workers=len(groups)) as pool:
         parts = list(pool.map(test_group, groups, tags))
     combined = TesterReport(results=[r for part in parts for r in part])
-    return freeze(project.harness, ledger, combined, probes, {e.id for e in requirements}, tracer=tracer)
+    by_id = {e.id: e for e in requirements}
+    failing = [r for r in combined.results if r.probe_id in probes and probes[r.probe_id].outcome == "fail"]
+    if failing:
+        review = reviewer or _review_failure_llm(settings, tracer, model)
+
+        def judge(r: RequirementResult) -> tuple[RequirementResult, FailureReview]:
+            pr = probes[r.probe_id]
+            snap = explore(f"try {{\n{pr.body}\n}} catch (e) {{ watch('failed_with: ' + String(e && e.message || e).slice(0, 300), page); }}")
+            return r, review(by_id[r.requirement_id], pr, snap)
+
+        with cf.ThreadPoolExecutor(max_workers=min(4, len(failing))) as pool:
+            verdicts = list(pool.map(judge, failing))
+        for r, v in verdicts:
+            tracer.write({"type": "check_review", "role": "check-review", "probe": r.probe_id, "requirement": r.requirement_id,
+                          "fault": v.fault, "reason": v.reason[:300]})
+            if v.fault != "app":       # not proven to be the app's fault: don't lock it in; it's written again next run
+                r.probe_id = None
+                rejected[r.requirement_id] = v.reason
+    out = freeze(project.harness, ledger, combined, probes, {e.id for e in requirements}, tracer=tracer)
+    out.rejected = rejected
+    return out
+
+
+def _review_failure_llm(settings: Settings, tracer: Tracer, model: BaseChatModel | None):
+    m, mw = role_stack("verifier", settings, tracer, model_override=model, trace_role="check-review")
+    agent = create_agent(model=m, tools=[], middleware=mw, system_prompt=REVIEW_PROMPT, response_format=ToolStrategy(FailureReview))
+
+    def review(req: Entry, probe: "Probe", snapshot: str) -> FailureReview:
+        msg = json.dumps({"requirement": f"{req.title}: {req.statement}", "check_expects": probe.expectation,
+                          "check_code": probe.body[:3000], "error": probe.error[:800], "page_when_it_failed": snapshot[:6000]})
+        return agent.invoke({"messages": [{"role": "user", "content": msg}]})["structured_response"]
+    return review
 
 
 def freeze(harness: Path, ledger: Ledger, report: TesterReport, probes: dict[str, Probe], wanted: set[str],

@@ -65,8 +65,14 @@ def test_tester_freezes_only_what_reproduced_and_links_it(tmp_path):
     ])
     stack = SimpleNamespace(project=p)
     env = {"APP_URL": BASE_URL, "DB_RO_URL": "postgres://ro@db/check_x"}
+    from appbuilder.tester import FailureReview
+    reviewed = []
+    def reviewer(req, probe, snapshot):
+        reviewed.append((req.id, probe.id, "page_when" not in snapshot))
+        return FailureReview(fault="app", reason="the book is gone after reload")
     out = run_spec_tester(stack, led, [led.entries[i] for i in (add, private, email, sort)], env=env, settings=Settings(),
-                          tracer=Tracer(harness_dir=p.harness), model=model, runner=_fake_runner(calls))
+                          tracer=Tracer(harness_dir=p.harness), model=model, runner=_fake_runner(calls), reviewer=reviewer)
+    assert [r[:2] for r in reviewed] == [(add, "T1")]                         # only the failing check is reviewed
 
     # every browser run went to the clean environment with the tester's own helpers
     assert calls and all(c["env"] == env and "async function signUp" in c["helpers"] for c in calls)
@@ -175,3 +181,18 @@ def test_large_plans_are_split_for_parallel_testers():
     g = split_groups(list(range(23)))
     assert len(g) == 4 and sum(g, []) == list(range(23)) and max(map(len, g)) <= 6
     assert len(split_groups(list(range(60)))) == 4                          # never more than 4 testers
+
+
+def test_a_failing_check_that_is_the_checks_fault_is_not_frozen(tmp_path):
+    from appbuilder.tester import FailureReview
+    p, led, (add, *_rest) = _setup(tmp_path)
+    model = ScriptedModel(script=[
+        ai("", call("explore", steps="await page.goto('/')")),
+        ai("", call("try_check", requirement_id=add, expectation="the book is listed after reload", body="// APP_BROKEN")),
+        ai("", call("TesterReport", results=[{"requirement_id": add, "probe_id": "T1"}])),
+    ])
+    out = run_spec_tester(SimpleNamespace(project=p), led, [led.entries[add]], env={"APP_URL": BASE_URL}, settings=Settings(),
+                          tracer=Tracer(harness_dir=p.harness), model=model, runner=_fake_runner([]),
+                          reviewer=lambda req, probe, snap: FailureReview(fault="check", reason="looked for a 'Books' heading the page calls 'Library'"))
+    assert out.frozen == [] and add in out.rejected and add in out.unreported   # written again next run, never locked in
+    assert extract_all_spec_check_ids(p.harness / "acceptance") == {}
