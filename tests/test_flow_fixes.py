@@ -54,3 +54,15 @@ def test_byok_calls_record_the_upstream_cost():
     assert _cost({"cost": 0.0, "cost_details": {"upstream_inference_cost": 9e-07}}) == 9e-07   # billed by the provider
     assert _cost({"cost": 0.0021, "cost_details": {"upstream_inference_cost": 0.0021}}) == 0.0021
     assert _cost({}) is None
+
+
+def test_catch_all_routes_are_writable_but_traversal_is_not(tmp_path):
+    from deepagents.middleware.filesystem import _resolve_real_path
+    sb = DockerSandbox(tmp_path, "nope", tmp_path)
+    (tmp_path / "src/app/api/auth/[...all]").mkdir(parents=True)
+    for ok in ("/src/app/api/auth/[...all]/route.ts", "/src/app/docs/[[...slug]]/page.tsx"):
+        assert _resolve_real_path(sb, ok) == ok                 # F48: these were refused as "traversal"
+    import pytest
+    for bad in ("/src/../../etc/passwd", "/../outside", "/src/app/../../../x"):
+        with pytest.raises(ValueError):
+            sb._resolve_path(bad)

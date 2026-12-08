@@ -23,9 +23,10 @@ import threading
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from deepagents.backends import FilesystemBackend, StateBackend
+from deepagents.backends.filesystem import _raise_if_symlink_loop
 from deepagents.backends.protocol import EditResult, ExecuteResponse, SandboxBackendProtocol, WriteResult
 from langgraph.types import interrupt
 
@@ -194,6 +195,21 @@ class DockerSandbox(FilesystemBackend, SandboxBackendProtocol):
         self._read_hashes: dict[str, str] = {}
         self._lock = threading.Lock()
         self._seq = 0
+
+    def _resolve_path(self, key: str) -> Path:
+        """deepagents rejects any path *containing* "..", which blocks every Next.js catch-all route
+        (`[...all]`, `[...slug]`, `[[...slug]]`): the builder could never write or edit one (F48). Refuse
+        only a real `..` segment; the check that the result stays inside the app folder is unchanged."""
+        vpath = key if key.startswith("/") else "/" + key
+        if ".." in PurePosixPath(vpath).parts or vpath.startswith("~"):
+            raise ValueError("Path traversal not allowed")
+        full = (self.cwd / vpath.lstrip("/")).resolve()
+        try:
+            full.relative_to(self.cwd)
+        except ValueError:
+            raise ValueError(f"Path:{full} outside root directory: {self.cwd}") from None
+        _raise_if_symlink_loop(full)
+        return full
 
     @property
     def logs_dir(self) -> Path:
