@@ -243,7 +243,8 @@ def test_command_approval_interrupt_and_session_mapping(tmp_path: Path):
 
     # Subagent namespace mapped to [builder] in scrollback output!
     rendered = console.export_text()
-    assert "[builder]" in rendered
+    # The story view: a section per step, the declined command marked, the coordinator's reply as chat.
+    assert "Building your app" in rendered and "✗ running `curl" in rendered and "◆ all set" in rendered
     assert "Command approval" in rendered
     # Turn incremented in both meta and ledger
     assert p.meta["turn"] == 1

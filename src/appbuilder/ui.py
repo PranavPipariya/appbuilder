@@ -15,7 +15,8 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.types import Command
 from prompt_toolkit import PromptSession
-from prompt_toolkit.formatted_text import HTML
+from prompt_toolkit.formatted_text import ANSI, HTML
+from prompt_toolkit.styles import Style
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.patch_stdout import patch_stdout
 from rich.console import Console
@@ -40,6 +41,7 @@ from .redact import REDACTOR
 from .stack import Stack, StackError
 from .supervise import Supervisor
 from .trace import BudgetExceeded, BudgetGuard, Tracer
+from .checks import VerificationRunner
 from .verifier import (
     DoneGate,
     Verdict,
@@ -48,6 +50,7 @@ from .verifier import (
     update_verdict_commit_sha,
 )
 from .workspace import Project
+from .ui_live import LiveState, Story, finish_card, render_panel, to_ansi, welcome_card
 
 ACCENT = "#8B5CF6"
 THREAD = {"configurable": {"thread_id": "main"}, "recursion_limit": 500}
@@ -67,6 +70,7 @@ HELP = [
     ("/decisions", "full decision report for the last turn; /revert N reverts unrequested change N"),
     ("/explore /judge", "exploring verifier (finds unlisted bugs) · advisory screenshot judge"),
     ("/deploy", "operational card → pre-deploy gate → verified preview → your approval → production → smoke test"),
+    ("/verbose", "toggle raw per-tool events in the scrollback"),
     ("/quit", "leave; the project and its history are kept (`appbuilder resume <name>`)"),
 ]
 
@@ -123,6 +127,9 @@ class Session:
         self._history: list[str] = []
         self.scope_guard = ScopeGuard()
         self.escalation = Escalation(project, self.ledger)
+        self.live = LiveState()
+        self.verbose = False
+        self.story = Story(console, self.live, verbose=lambda: self.verbose)
         self.tracer.on_event(self._on_trace)
         kb = KeyBindings()
 
@@ -137,19 +144,35 @@ class Session:
             else:
                 event.app.exit(exception=EOFError)
 
-        self.ps: PromptSession = PromptSession(key_bindings=kb, bottom_toolbar=self._toolbar, refresh_interval=0.5)
+        style = Style.from_dict({"bottom-toolbar": "noreverse bg:default", "bottom-toolbar.text": ""})
+        self.ps: PromptSession = PromptSession(key_bindings=kb, bottom_toolbar=self._toolbar, refresh_interval=0.12, style=style)
 
     # ---- live area
     def _on_trace(self, ev: dict) -> None:
         role = ev.get("role")
         if role and role not in ("orchestrator", "harness", "user"):
             self._last_subagent_role = str(role)
+        if self.live.running and self.live.mode == "build":
+            try:
+                self.story.on_event(ev)
+            except Exception:
+                pass
         if ev.get("type") == "model_start":
             self.activity = f"{role} thinking"
         elif ev.get("type") == "tool_start":
             self.activity = f"{role} → {ev['tool']}"
         elif ev.get("type") in ("model_call", "tool_call"):
             self.activity = "working"
+
+    def _verify_progress(self, layer: str, status: str, note: str = "") -> None:
+        if not (self.live.running and self.live.mode == "build"):
+            return
+        if self.live.step != "verify":
+            self.story.section("verify")
+        self.story.verify_layer(layer, status, note)
+        if layer == "e2e" and status in ("ok", "fail") and "/" in note:
+            p, t = note.split()[0].split("/")
+            self.live.checks = (int(p), int(t))
 
     def _on_verdict(self, verdict: Verdict) -> None:
         self.latest_verdict = verdict
@@ -159,6 +182,22 @@ class Session:
         self.done_gate = gate
 
     def _toolbar(self):
+        self.live.steering = len(self.steering.pending)
+        checks = None
+        if self.latest_verdict is not None and self.latest_verdict.checks:
+            passed = sum(1 for c in self.latest_verdict.checks if c.status == "pass")
+            total = len(self.latest_verdict.checks)
+            checks = f"checks {passed}/{total}" + (" ✓" if passed == total else "")
+        preview = f"localhost:{self.project.meta['port']}" if self.supervisor.last_boot and self.supervisor.last_boot.ok else None
+        try:
+            panel = render_panel(self.live, project=self.project.slug, cost_turn=self.tracer.run_cost(),
+                                 cost_project=sum(self.tracer.project_cost().values()), ledger_summary=self.ledger.summary(),
+                                 checks_summary=checks, preview=preview)
+            return ANSI(to_ansi(panel))
+        except Exception:
+            return self._toolbar_plain()
+
+    def _toolbar_plain(self):
         running = self.task is not None and not self.task.done()
         elapsed = f"{time.time() - self.run_started:.0f}s" if running and self.run_started else ""
         parts = [
@@ -199,31 +238,35 @@ class Session:
     # ---- main loop
     async def start(self) -> None:
         self.project.ensure_memory()
-        self.console.print(Text.from_markup(f"[bold {ACCENT}]appbuilder[/] · project [bold]{self.project.slug}[/] · {self.project.root}"))
-        with self.console.status("bringing the stack up (boot gate before any preview URL)…"):
+        with self.console.status("starting your project (the app, its database and the test browser)…", spinner="dots"):
             try:
                 await asyncio.to_thread(self.stack.up, lambda m: None)
                 self.supervisor.start()
                 boot = await self.supervisor.gate()
                 if boot.ok:
-                    self.console.print(
-                        f"[green]✓[/] stack healthy · {boot.summary().splitlines()[0]} · "
-                        f"preview [bold]http://localhost:{self.project.meta['port']}[/]"
-                    )
+                    pass  # the welcome card shows the preview
                 else:
                     self.console.print(f"[yellow]⚠[/] stack healthy, but preview withheld:\n{boot.summary()}")
             except StackError as e:
                 self.console.print(f"[red]✗ stack failed to start[/]\n{E(REDACTOR.text(str(e))[-1500:])}")
         try:
             async with AsyncSqliteSaver.from_conn_string(str(self.project.checkpoint_db)) as cp:
+                runner = VerificationRunner(self.stack, self.ledger, workers=self.settings.playwright_workers,
+                                            hidden=not self.settings.off("hidden_variants"))
+                runner.progress = self._verify_progress
                 self.agent = await build_orchestrator(
                     self.project, self.stack, self.supervisor, self.ledger,
                     self.settings, self.tracer, self.steering, self.budget, self.profile, cp,
+                    verification_runner=runner,
                     on_verdict=self._on_verdict,
                     on_done_gate=self._set_done_gate,
                     scope_guard=self.scope_guard,
                     escalation=self.escalation,
                 )
+                ok = self.supervisor.last_boot is not None and self.supervisor.last_boot.ok
+                self.console.print(welcome_card(self.project.slug, preview=f"http://localhost:{self.project.meta['port']}" if ok else None,
+                                                ledger_summary=self.ledger.summary(), resumed=bool(self.ledger.entries),
+                                                health=self.supervisor.last_boot.summary().splitlines()[0] if ok else None))
                 await self._show_resume_state()
                 with patch_stdout(raw=True):
                     await self._loop()
@@ -339,17 +382,35 @@ class Session:
         self.run_started = time.time()
         self.activity = "intent drafting"
         approved = False
+        self.live.begin("plan"); self.live.enter("plan")
+        self.live.who, self.live.activity = "Planner", "is reading your request"
+
+        def progress(stage, tokens=0, found=(), glimpse=""):
+            lv = self.live
+            lv.tokens = max(lv.tokens, tokens)
+            if stage == "thinking":
+                lv.activity, lv.detail = "is thinking it through", (f"“…{glimpse[-60:].strip()}”" if glimpse else "")
+            elif stage == "drafting":
+                lv.activity, lv.detail = "is mapping out your app", ""
+                for f in found:
+                    if f not in lv.found:
+                        lv.found.append(f)
+            elif stage == "judging":
+                lv.activity, lv.detail = "is testing which decisions really change the app", "(a second model checks each one)"
         try:
-            self.console.print(Text.from_markup(f"[{ACCENT}]◆ plan mode[/] [dim]— nothing is built until you approve[/]"))
-            self.console.print(Text.from_markup("[dim]  working out what you mean: requirements, open decisions, a behavior test on each "
-                                                "(usually 30–90 seconds)…[/]"))
+            self.console.print()
+            self.console.print(Text.from_markup(f"[bold {ACCENT}]◆ Planning[/]"))
             result = await draft_intent(request, settings=self.settings, tracer=self.tracer, profile=self.profile,
-                                        ledger=self.ledger, history=self._history[-6:])
+                                        ledger=self.ledger, history=self._history[-6:], on_progress=progress)
+            self.live.running = False
             asked = sum(len(r) for r in result.rounds)
-            self.console.print(Text.from_markup(
-                f"[dim]{len(result.draft.candidates)} open decisions → behavior test: {asked} need your answer (irreversible), "
-                f"{len(result.choices)} reversible choices made for you, {len(result.folded)} recorded as assumptions, "
-                f"{len(result.out_of_scope)} offered as optional extras[/]"))
+            line = Text("  ")
+            line.append(f"{len(result.draft.candidates)} decisions found", style="bold")
+            line.append(f"  ·  {asked} need your answer  ·  {len(result.choices)} choices I made  ·  "
+                        f"{len(result.folded)} assumptions  ·  {len(result.out_of_scope)} optional extras", style="dim")
+            self.console.print(line)
+            if asked == 0:
+                self.console.print(Text.from_markup("  [dim]Nothing irreversible is unclear, so no questions — review the plan below.[/]"))
             self.activity = "waiting for you"
             card, review = await run_plan(result, TerminalAnswerer(self))
             if not review.approved:
@@ -375,9 +436,10 @@ class Session:
             self.console.print(f"[red]✗ planning failed: {type(e).__name__}: {E(REDACTOR.text(str(e))[:500])}[/]")
             self.tracer.write({"type": "turn_error", "role": "intent", "error": f"{type(e).__name__}: {e}"})
         finally:
+            self.live.running = False
             self.tracer.phase = "build"
             self.phase = "build"
-            self.console.print(Text.from_markup(f"[dim]  ${self.tracer.run_cost():.4f} planning · {time.time() - self.run_started:.0f}s[/]"))
+            self.console.print(Text.from_markup(f"[dim]  planned in {time.time() - self.run_started:.0f}s · ${self.tracer.run_cost():.4f}[/]"))
             self.activity = "idle"
         if approved:
             await self.run_turn(f"The plan is approved (ledger v{self.ledger.version}). Build it: author the checks first, "
@@ -442,6 +504,10 @@ class Session:
         self.project.update_meta(turn=turn)
         payload: Any = {"messages": [HumanMessage(content=text)]}
         completed = False
+        self.live.begin("build")
+        self.live.who, self.live.activity = "Coordinator", "is lining up the work"
+        if plan_build:
+            self.live.done_steps.add("plan")
         try:
             while True:
                 await self._stream(payload)
@@ -482,10 +548,21 @@ class Session:
                                     f"({', '.join(outcome.inferred_ids)}) for you to acknowledge[/]"))
                     except Exception as e:
                         self.console.print(f"[dim]decision report failed: {type(e).__name__}[/]")
+            self.story.flush()
+            self.live.running = False
             spent = self.tracer.run_cost()
             if self._turn_verdicts:
                 v = self.latest_verdict or self._turn_verdicts[-1]
+                self.console.print()
                 self.console.print(render_results_table(v, ledger=self.ledger, turn_cost_usd=spent))
+            v = self.latest_verdict
+            if completed and v is not None and self._turn_verdicts:
+                passed = sum(1 for c in v.checks if c.status == "pass")
+                failures = [f for f in (self.done_gate.last_result.failures if self.done_gate and self.done_gate.last_result else [])]
+                self.console.print(finish_card(ok=v.overall == "pass", preview=f"http://localhost:{self.project.meta['port']}",
+                                               checks=(passed, len(v.checks)), files=len(self.live.files_written | self.live.files_edited),
+                                               seconds=time.time() - self.run_started, cost=spent,
+                                               failures=failures if v.overall != "pass" else None))
             if self.done_gate is not None and self.done_gate.blocked_exhausted and self.done_gate.last_result:
                 self.console.print(
                     "[yellow]⚠ DoneGate stopped after repeated unmet verification conditions:[/]\n"
@@ -523,6 +600,17 @@ class Session:
                     self._render(m, node, sub_name)
 
     def _render(self, m: Any, node: str, sub_name: str | None) -> None:
+        if not self.verbose:
+            if isinstance(m, HumanMessage) and "SteeringQueue" in node:
+                self.console.print(Text.from_markup(f"  [{ACCENT}]↳ your message reached the {E(sub_name or 'coordinator')}[/]"))
+            elif isinstance(m, AIMessage) and not sub_name and not m.tool_calls:
+                text = m.content if isinstance(m.content, str) else "".join(b.get("text", "") for b in m.content if isinstance(b, dict))
+                if text.strip():
+                    self.story.flush()
+                    self.console.print()
+                    self.console.print(Text("◆ ", style=f"bold {ACCENT}"), end="")
+                    self.console.print(Markdown(REDACTOR.text(text)))
+            return
         indent = "  " if sub_name else ""
         tag = f"  [dim]\\[{sub_name}][/] " if sub_name else ""
         if isinstance(m, HumanMessage) and "SteeringQueue" in node:
@@ -642,6 +730,9 @@ class Session:
                 self.console.print("[dim]Wait for the current run to finish (or press Esc).[/]")
             else:
                 self.task = asyncio.create_task(self.post_verify(explore_probes=5 if cmd == "/explore" else 0, judge=cmd == "/judge"))
+        elif cmd == "/verbose":
+            self.verbose = not self.verbose
+            self.console.print(f"[dim]raw events {'on' if self.verbose else 'off'}[/]")
         elif cmd == "/decisions":
             data = latest_report(self.project)
             self.console.print(render_report(data, top=None) if data else "[dim]No decision report yet.[/]")

@@ -36,8 +36,9 @@ def chat_model(ms: ModelSettings, *, model_name: str | None = None) -> ChatOpenR
     key = load_openrouter_key()
     REDACTOR.add("OPENROUTER_API_KEY", key)
     kwargs: dict[str, Any] = {}
-    if ms.reasoning_effort:
-        kwargs["reasoning"] = {"effort": ms.reasoning_effort}
+    if ms.reasoning_effort or ms.show_reasoning:
+        kwargs["reasoning"] = {**({"effort": ms.reasoning_effort} if ms.reasoning_effort else {}),
+                               **({"exclude": False} if ms.show_reasoning else {})}
     return ChatOpenRouter(
         model_name=model_name or ms.model,
         openrouter_api_key=key,
@@ -45,6 +46,7 @@ def chat_model(ms: ModelSettings, *, model_name: str | None = None) -> ChatOpenR
         # Always cap output: OpenRouter pre-authorizes at the max output cost (Phase 0, F6).
         max_tokens=ms.max_tokens,
         max_retries=0,  # retries live in ModelRetryMiddleware so they're traced and backed off
+        stream_usage=True,  # usage + billed cost also arrive when the UI streams a call
         **kwargs,
     )
 

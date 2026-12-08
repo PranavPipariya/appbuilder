@@ -838,6 +838,7 @@ class VerificationRunner:
 
     def __init__(self, stack: Stack, ledger: Ledger, *, workers: int = 2, hidden: bool = True) -> None:
         self.hidden = hidden
+        self.progress = lambda layer, status, note="": None  # the UI hooks in here to show layers ticking off
         self.stack = stack
         self.project = stack.project
         self.ledger = ledger
@@ -1100,14 +1101,20 @@ class VerificationRunner:
 
         # 2. Static layer
         static: dict[str, LayerResult] = {}
-        static["typecheck"] = self._run_in_web("pnpm typecheck", verify_dir / "typecheck.log", f"{ev_virtual}/typecheck.log")
-        static["lint"] = self._run_in_web("pnpm lint", verify_dir / "lint.log", f"{ev_virtual}/lint.log")
-        static["migrations"] = self._run_migration_check(verify_dir / "migrations.log", f"{ev_virtual}/migrations.log")
-        static["build"] = self._run_next_build_oneoff(verify_dir / "next-build.log", f"{ev_virtual}/next-build.log")
+        steps = (("typecheck", lambda: self._run_in_web("pnpm typecheck", verify_dir / "typecheck.log", f"{ev_virtual}/typecheck.log")),
+                 ("lint", lambda: self._run_in_web("pnpm lint", verify_dir / "lint.log", f"{ev_virtual}/lint.log")),
+                 ("migrations", lambda: self._run_migration_check(verify_dir / "migrations.log", f"{ev_virtual}/migrations.log")),
+                 ("build", lambda: self._run_next_build_oneoff(verify_dir / "next-build.log", f"{ev_virtual}/next-build.log")))
+        for name, fn in steps:
+            self.progress(name, "run")
+            static[name] = fn()
+            self.progress(name, "ok" if static[name].ok else "fail", "" if static[name].ok else static[name].summary[:80])
         static_ok = all(lr.ok for lr in static.values())
 
         # 3. Boot/runtime layer (HTTP boot gate + Playwright browser runtime + F10 URL check + Potemkin probes)
+        self.progress("boot", "run")
         boot: BootResult = boot_gate(self.stack)
+        self.progress("boot", "ok" if boot.ok else "fail", f"{len(boot.routes)} pages")
         static_routes, _ = discover_routes(self.project.app)
         page_routes = [r for r in static_routes if not r.startswith("/api/") and r != "/api"]
         console_errors: list[str] = []
@@ -1117,6 +1124,7 @@ class VerificationRunner:
         potemkin_findings: list[str] = []
 
         if boot.healthy and page_routes:
+            self.progress("runtime", "run")
             probe = self._run_runtime_probe(page_routes, verify_dir)
             console_errors = [REDACTOR.text(x) for x in probe.get("console_errors") or []]
             page_errors = [REDACTOR.text(x) for x in probe.get("page_errors") or []]
@@ -1132,6 +1140,9 @@ class VerificationRunner:
             and not url_secret_leaks
         )
         potemkin_ok = not potemkin_findings
+        if boot.healthy and page_routes:
+            n_runtime = len(console_errors) + len(page_errors) + len(failed_requests) + len(url_secret_leaks)
+            self.progress("runtime", "ok" if n_runtime == 0 else "fail", "" if n_runtime == 0 else f"{n_runtime} problem(s)")
 
         # 4. End-to-end + Data round-trip + Negative + Full Regression Playwright suite
         checks: list[CheckResult] = []
@@ -1139,9 +1150,15 @@ class VerificationRunner:
         hidden_checks: list[CheckResult] = []
         hidden_ok = True
         if boot.healthy:
+            self.progress("e2e", "run")
             checks, regression_ok = self._run_playwright_suite(verify_dir, f"{ev_virtual}/playwright")
+            n_pass = sum(1 for c in checks if c.status == "pass")
+            self.progress("e2e", "ok" if regression_ok else "fail", f"{n_pass}/{len(checks)} passed")
             if self.hidden:
+                self.progress("hidden", "run")
                 hidden_checks, hidden_ok = self._run_hidden_suite(run_id)
+                if hidden_checks:
+                    self.progress("hidden", "ok" if hidden_ok else "fail", f"{sum(1 for c in hidden_checks if c.status == 'pass')}/{len(hidden_checks)}")
 
         # Capture server logs for post-mortem diagnosis (TeleGen §6.2)
         (verify_dir / "web.log").write_text(REDACTOR.text(self.stack.logs("web", 300)))
@@ -1150,6 +1167,7 @@ class VerificationRunner:
         stubs = scan_stubs(self.project.app, self.ledger)
         stub_findings = [s.format() for s in stubs]
         stub_scan_ok = not stub_findings
+        self.progress("stubs", "ok" if stub_scan_ok else "fail", "" if stub_scan_ok else f"{len(stub_findings)} finding(s)")
 
         # 6. Ledger coverage check (every approved/done non-deferred entry has ≥1 linked passing check)
         missing_cov = set(check_ledger_coverage(self.ledger, self.project.harness / "acceptance", include_done=True))

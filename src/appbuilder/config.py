@@ -31,6 +31,7 @@ class ModelSettings(BaseModel):
     temperature: float = 0.0
     max_tokens: int = 8000
     reasoning_effort: Literal["low", "medium", "high"] | None = None
+    show_reasoning: bool = False  # stream the reasoning text (the planner shows it live; no extra cost)
 
 
 def _default_models() -> dict[str, ModelSettings]:
@@ -40,7 +41,7 @@ def _default_models() -> dict[str, ModelSettings]:
     checker_side = ModelSettings(model="anthropic/claude-haiku-5.5", fallback="google/gemini-3.1-flash-lite")
     return {
         "orchestrator": builder_side,
-        "intent": builder_side,
+        "intent": builder_side.model_copy(update={"show_reasoning": True}),
         "builder": builder_side.model_copy(update={"max_tokens": 16000}),
         "verifier": checker_side,
         "explorer": checker_side,

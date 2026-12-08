@@ -18,6 +18,7 @@ Pipeline (all harness-driven, so asking is a stage of the harness, not a model's
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -199,6 +200,36 @@ class IntentResult:
     cost_usd: float = 0.0
 
 
+_TOPIC = re.compile(r'"topic"\s*:\s*"([^"]{3,80})"')
+
+
+async def _stream_structured(agent, content: str, on_progress=None):
+    """Run a structured-output agent while streaming, reporting tokens and decisions as they appear."""
+    buf, thought, result = "", "", None
+    async for mode, chunk in agent.astream({"messages": [{"role": "user", "content": content}]}, stream_mode=["messages", "values"]):
+        if mode == "messages":
+            msg = chunk[0]
+            for tc in getattr(msg, "tool_call_chunks", None) or []:
+                buf += tc.get("args") or ""
+            content_ = getattr(msg, "content", None)
+            if isinstance(content_, str):
+                buf += content_
+            elif isinstance(content_, list):
+                for b in content_:
+                    if isinstance(b, dict) and b.get("type") in ("reasoning", "thinking"):
+                        thought += b.get("reasoning") or b.get("thinking") or b.get("text") or ""
+            thought += (getattr(msg, "additional_kwargs", {}) or {}).get("reasoning_content") or ""
+            if on_progress:
+                if buf:
+                    on_progress("drafting", tokens=(len(buf) + len(thought)) // 4, found=_TOPIC.findall(buf))
+                elif thought:
+                    tail = re.sub(r"[*#`_>]+", "", " ".join(thought.split()))[-90:]
+                    on_progress("thinking", tokens=len(thought) // 4, found=[], glimpse=tail)
+        elif mode == "values":
+            result = chunk
+    return result["structured_response"]
+
+
 def _structured(model: BaseChatModel, middleware: list, schema: type[BaseModel], system: str):
     return create_agent(model=model, tools=[], middleware=middleware, system_prompt=system, response_format=ToolStrategy(schema))
 
@@ -214,6 +245,7 @@ async def draft_intent(
     intent_model: BaseChatModel | None = None,
     judge_model: BaseChatModel | None = None,
     max_per_round: int = 4,
+    on_progress=None,
 ) -> IntentResult:
     """Run the intent agent, then the behavior test, and plan the question rounds."""
     profile_line = ""
@@ -232,7 +264,11 @@ async def draft_intent(
         context.append("Current intent ledger (already decided; don't re-ask):\n" + ledger.render())
     msg = "\n\n".join([*context, f"The user's request:\n{request}"])
     start = tracer.run_cost()
-    draft: IntentDraft = (await agent.ainvoke({"messages": [{"role": "user", "content": msg}]}))["structured_response"]
+    if on_progress:
+        on_progress("reading", tokens=0, found=[])
+    draft: IntentDraft = await _stream_structured(agent, msg, on_progress)
+    if on_progress:
+        on_progress("judging", tokens=0, found=[c.topic for c in draft.candidates])
 
     judgments: dict[str, Judgment] = {}
     if draft.candidates and not settings.off("behavior_test"):

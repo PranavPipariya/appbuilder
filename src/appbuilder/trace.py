@@ -187,7 +187,7 @@ class TraceMiddleware(AgentMiddleware):
 
     def wrap_tool_call(self, request, handler):
         t0 = time.perf_counter()
-        self.tracer.notify({"type": "tool_start", "role": self.role, "tool": request.tool_call["name"]})
+        self.tracer.notify({"type": "tool_start", "role": self.role, "tool": request.tool_call["name"], "args": _clip(request.tool_call.get("args"), 400)})
         try:
             result = handler(request)
         except Exception as e:
@@ -198,7 +198,7 @@ class TraceMiddleware(AgentMiddleware):
 
     async def awrap_tool_call(self, request, handler):
         t0 = time.perf_counter()
-        self.tracer.notify({"type": "tool_start", "role": self.role, "tool": request.tool_call["name"]})
+        self.tracer.notify({"type": "tool_start", "role": self.role, "tool": request.tool_call["name"], "args": _clip(request.tool_call.get("args"), 400)})
         try:
             result = await handler(request)
         except Exception as e:

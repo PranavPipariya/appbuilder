@@ -24,8 +24,8 @@ c.logfile_read = log
 expect(c, "stack healthy|preview withheld", "stack up", 600)
 expect(c, "›", "prompt")
 c.sendline("build me a habit tracker for my team")
-expect(c, "plan mode", "first request enters plan mode")
-expect(c, "behavior test", "behavior test summary shown", 300)
+expect(c, "Planning", "first request enters plan mode")
+expect(c, "decisions found", "decision summary shown", 300)
 n_q = 0
 while True:
     i = c.expect([r"Enter for the recommended", r"approve, or change something", r"Paste a test key"], timeout=300)
