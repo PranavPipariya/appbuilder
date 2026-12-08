@@ -10,7 +10,7 @@ It is scored on two things, and most of the code exists for them:
 Docs:
 - [design brief](docs/design-brief.md) · [runtime addendum](docs/runtime-addendum.md) · [build plan](docs/build-plan.md);
 - [progress log](docs/progress.md): what each phase shipped, measured and cost;
-- [findings F1–F43](docs/phase0-findings.md): what broke and what it changed;
+- [findings F1–F44](docs/phase0-findings.md): what broke and what it changed;
 - [research on Lovable-class builders](docs/research/app-builders.md).
 
 ## Setup
@@ -167,7 +167,8 @@ Every model call is written to `~/.appbuilder/cost.jsonl`; eval results go to `e
   - the clean environment found a production-only behavior (F41) on its first run.
 - **Intent:** on fully specified prompts, questions dropped from 8.5 to 0.5 after the choices/blocking split, with decision coverage unchanged (0.70 vs 0.68).
 - **Kits:** uploads, email, background jobs and realtime verified live.
-- **Cost:** about $1.4 of logged model spend for the whole project so far. A small build is $0.06–0.35.
+- **Models:** cheap to make, strong to check. DeepSeek V4 Flash builds, plans and orchestrates; Opus 5 (a different family) does every check: the spec tester, the verifier, the reviewer, the explorer, and the behavior test that decides which questions to ask (F44).
+- **Cost:** about $1.5 of logged model spend for the whole project so far. A small build was $0.06–0.35 with cheap checkers; expect roughly $0.5–1.5 with Opus 5 checking.
 
 **Left:**
 - **First real deploy:** Vercel login and a `DATABASE_URL` are in place, so the next `/deploy` is the first real one. A `NEON_API_KEY` would add preview branches.

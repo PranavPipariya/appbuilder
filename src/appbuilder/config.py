@@ -35,10 +35,13 @@ class ModelSettings(BaseModel):
 
 
 def _default_models() -> dict[str, ModelSettings]:
-    # Locked 7 Dec 2026: one cheap tier for dev and showcase. The verifier side is a
-    # different family from the builder, and so are its fallbacks.
+    # Cheap to make, strong to check (9 Dec 2026, with more credit): the builder side stays on
+    # DeepSeek V4 Flash; everything that judges the work (spec tester, verifier, reviewer, explorer, and
+    # the behavior test that decides which questions to ask) runs on Opus 5, a different family from
+    # the builder, with Sonnet 5 as fallback. Not the 5.5 generation: Opus/Sonnet 5.5 and Fable 5.2 reject
+    # forced tool calls, which our structured answers rely on (F44). Was Haiku 5.5 (7 Dec, low-credit lock).
     builder_side = ModelSettings(model="deepseek/deepseek-v4-flash", fallback="deepseek/deepseek-v4.1-flash")
-    checker_side = ModelSettings(model="anthropic/claude-haiku-5.5", fallback="google/gemini-3.1-flash-lite")
+    checker_side = ModelSettings(model="anthropic/claude-opus-5", fallback="anthropic/claude-sonnet-5")
     return {
         "orchestrator": builder_side,
         "intent": builder_side.model_copy(update={"show_reasoning": True, "max_tokens": 16000}),  # reasoning alone hit 6.7k of 8k
@@ -52,7 +55,7 @@ def _default_models() -> dict[str, ModelSettings]:
 
 class Settings(BaseModel):
     models: dict[str, ModelSettings] = Field(default_factory=_default_models)
-    budget_cap_usd: float = 2.0
+    budget_cap_usd: float = 5.0   # per build; checking on Opus costs more than building
     question_timeout_s: int | None = 60  # None = off; Plan mode never times out
     playwright_workers: int = 2
     ask_before_commands: bool = False  # True = pause for approval on commands outside the allow-list
