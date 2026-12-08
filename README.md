@@ -10,7 +10,7 @@ It is scored on two things, and most of the code exists for them:
 Docs:
 - [design brief](docs/design-brief.md) · [runtime addendum](docs/runtime-addendum.md) · [build plan](docs/build-plan.md);
 - [progress log](docs/progress.md): what each phase shipped, measured and cost;
-- [findings F1–F50](docs/phase0-findings.md): what broke and what it changed;
+- [findings F1–F51](docs/phase0-findings.md): what broke and what it changed;
 - [research on Lovable-class builders](docs/research/app-builders.md).
 
 ## Setup

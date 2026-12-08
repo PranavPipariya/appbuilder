@@ -116,3 +116,31 @@ def test_verifier_without_a_model_records_the_reports_verdict(tmp_path):
     v = load_latest_verdict(p.harness)
     assert v.overall == "fail" and v.checks[0].id == "UT-01" and seen and seen[0].overall == "fail"
     assert "UT-01" in out["messages"][-1].content                     # the orchestrator gets the shaped report
+
+
+def test_writes_return_immediately_and_typecheck_arrives_with_the_next_action():
+    import asyncio, time
+    from langchain_core.messages import ToolMessage
+    from appbuilder.guards import PostEditCheck
+
+    class Sandbox:
+        runs = 0
+        def run(self, cmd, timeout=None):
+            Sandbox.runs += 1
+            time.sleep(0.3)                                       # a slow tsc
+            return SimpleNamespace(output="exit 2 · 1 type error(s)\nsrc/app/page.tsx:3:1 TS2322 bad\n[full log: x]")
+
+    pe = PostEditCheck(Sandbox())
+
+    async def go():
+        write = SimpleNamespace(tool_call={"name": "write_file", "id": "1", "args": {"file_path": "/app/src/app/page.tsx"}})
+        ok = lambda req: ToolMessage(content="Updated file", tool_call_id="1", name="write_file")
+        t0 = time.perf_counter()
+        r1 = await pe.awrap_tool_call(write, lambda req: asyncio.sleep(0, result=ok(req)))
+        assert time.perf_counter() - t0 < 0.1 and "typecheck" not in r1.content      # no blocking
+        await asyncio.sleep(0.5)
+        read = SimpleNamespace(tool_call={"name": "read_file", "id": "2", "args": {}})
+        r2 = await pe.awrap_tool_call(read, lambda req: asyncio.sleep(0, result=ToolMessage(content="file", tool_call_id="2", name="read_file")))
+        assert "background typecheck" in r2.content and "page.tsx:3:1" in r2.content
+    asyncio.run(go())
+    assert Sandbox.runs == 1

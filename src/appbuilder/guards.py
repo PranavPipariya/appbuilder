@@ -287,16 +287,18 @@ class PostEditCheck(AgentMiddleware):
     incrementally, and attach the errors for that file to the tool result (A#15).
     Concurrent edits share one typecheck run (coalesced by generation)."""
 
-    TYPECHECK = ("pnpm exec next typegen >/dev/null 2>&1; "
-                 "pnpm exec tsc --noEmit --incremental --tsBuildInfoFile .next/cache/tsc.tsbuildinfo --pretty false")
+    TYPECHECK = "pnpm exec tsc --noEmit --incremental --tsBuildInfoFile .next/cache/tsc.tsbuildinfo --pretty false"
 
     def __init__(self, sandbox: DockerSandbox, *, enabled: bool = True) -> None:
         super().__init__()
         self.sandbox, self.enabled = sandbox, enabled
         self._lock = asyncio.Lock()
         self._gen = 0
-        self._checked_gen = -1
+        self._checked_gen = 0
+        self._report_gen = 0
         self._last: str = ""
+        self._touched: set[str] = set()
+        self._bg: asyncio.Task | None = None
 
     @property
     def name(self) -> str:
@@ -339,20 +341,39 @@ class PostEditCheck(AgentMiddleware):
         return f"typecheck: no errors in this file ({total.split('·')[-1].strip() if total else 'see log'} elsewhere)"
 
     async def awrap_tool_call(self, request, handler):
+        """Writes return immediately; one coalesced typecheck runs in the background and its findings ride
+        along with the builder's next tool result. Blocking prettier + typecheck cost ~6 s per write (F51)."""
         result = await handler(request)
         tc = request.tool_call
-        if not self.enabled or tc["name"] not in ("write_file", "edit_file") or not isinstance(result, ToolMessage) or result.status == "error":
+        if not self.enabled or not isinstance(result, ToolMessage):
             return result
-        norm = self._normalize_app_path(str((tc.get("args") or {}).get("file_path", "")))
-        if norm is None:
-            return result
-        rel, sb_key = norm
-        await asyncio.to_thread(self.sandbox.run, f"pnpm exec prettier --log-level error --write {rel!r}", timeout=60)
-        if (h := self.sandbox._hash(sb_key)) is not None:
-            self.sandbox._read_hashes[sb_key] = h  # formatting isn't a foreign change
-        out = await self._typecheck()
-        result.content = f"{_content(result)}\n{self._format_note(rel, out)}"
+        if tc["name"] in ("write_file", "edit_file") and result.status != "error":
+            norm = self._normalize_app_path(str((tc.get("args") or {}).get("file_path", "")))
+            if norm is not None:
+                self._touched.add(norm[0])
+                self._gen += 1
+                if self._bg is None or self._bg.done():
+                    self._bg = asyncio.create_task(self._background_typecheck())
+                return result
+        if self._bg is not None and self._bg.done() and self._report_gen < self._checked_gen:
+            self._report_gen = self._checked_gen
+            result.content = f"{_content(result)}\n\n[background typecheck after your recent edits] {self._summary()}"
         return result
+
+    async def _background_typecheck(self) -> None:
+        while self._checked_gen < self._gen:          # edits arrived while checking: check again, once
+            gen = self._gen
+            res = await asyncio.to_thread(self.sandbox.run, self.TYPECHECK, timeout=180)
+            self._last, self._checked_gen = res.output, gen
+
+    def _summary(self) -> str:
+        out = self._last
+        if "[exit 0]" in out and "type error" not in out:
+            return "clean."
+        mine = [l for l in out.splitlines() if any(l.startswith(f + ":") for f in self._touched)]
+        total = next((l for l in out.splitlines() if "type error" in l), "")
+        head = total.split("·")[-1].strip() if total else "errors"
+        return f"{head}; in files you touched:\n" + ("\n".join(mine[:12]) if mine else "(none — the errors are elsewhere)")
 
     def wrap_tool_call(self, request, handler):
         result = handler(request)
@@ -363,9 +384,6 @@ class PostEditCheck(AgentMiddleware):
         if norm is None:
             return result
         rel, sb_key = norm
-        self.sandbox.run(f"pnpm exec prettier --log-level error --write {rel!r}", timeout=60)
-        if (h := self.sandbox._hash(sb_key)) is not None:
-            self.sandbox._read_hashes[sb_key] = h
         out = self.sandbox.run(self.TYPECHECK, timeout=180).output
         result.content = f"{_content(result)}\n{self._format_note(rel, out)}"
         return result
