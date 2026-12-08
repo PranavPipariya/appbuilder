@@ -21,8 +21,8 @@ PROJECTS_ROOT = Path(os.environ.get("APPBUILDER_PROJECTS", Path.home() / "appbui
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE_DIR = REPO_ROOT / "template"
 
-Role = Literal["orchestrator", "intent", "builder", "verifier", "explorer", "reviewer", "judge"]
-ROLES: tuple[Role, ...] = ("orchestrator", "intent", "builder", "verifier", "explorer", "reviewer", "judge")
+Role = Literal["orchestrator", "intent", "builder", "verifier", "tester", "explorer", "reviewer", "judge"]
+ROLES: tuple[Role, ...] = ("orchestrator", "intent", "builder", "verifier", "tester", "explorer", "reviewer", "judge")
 
 
 class ModelSettings(BaseModel):
@@ -47,6 +47,9 @@ def _default_models() -> dict[str, ModelSettings]:
         "intent": builder_side.model_copy(update={"show_reasoning": True, "max_tokens": 16000}),  # reasoning alone hit 6.7k of 8k
         "builder": builder_side.model_copy(update={"max_tokens": 16000}),
         "verifier": checker_side,
+        # Writing checks is high-volume back-and-forth: Sonnet 5 (strong, ~2x faster, 40% of Opus's price). Every
+        # judgment that decides something (failure review before freezing, verdict, plan check) stays on Opus 5.
+        "tester": ModelSettings(model="anthropic/claude-sonnet-5", fallback="anthropic/claude-opus-5"),
         "explorer": checker_side,
         "reviewer": checker_side,
         "judge": ModelSettings(model="google/gemini-3.6-flash", fallback="anthropic/claude-haiku-5.5", max_tokens=2000),

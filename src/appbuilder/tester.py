@@ -320,7 +320,7 @@ def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, 
             return f"{probe.id}: {text}.{extra} {err[:500]}".strip()
 
         tools = [StructuredTool.from_function(look), StructuredTool.from_function(explore), StructuredTool.from_function(try_check)]
-        m, mw = role_stack("verifier", settings, tracer, model_override=model, trace_role="tester",
+        m, mw = role_stack("tester", settings, tracer, model_override=model, trace_role="tester",
                            model_call_limit=5 * budget + 20, tool_call_limit=8 * budget + 30)
         agent = create_agent(model=m, tools=tools, middleware=mw, system_prompt=TESTER_PROMPT.replace("{budget}", str(budget)),
                              response_format=ToolStrategy(TesterReport))
