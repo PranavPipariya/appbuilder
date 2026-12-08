@@ -69,7 +69,8 @@ class Settings(BaseModel):
     # The builder starts cheap; after repeated failed verifications (or a stuck stop) it switches to this.
     builder_boost_model: str | None = "deepseek/deepseek-v4-pro"
     boost_after_failed_verifications: int = 2
-    test_env: bool = True  # verify a production build on a fresh database, not the dev server
+    test_env: bool = True
+    llm_verifier: bool = False  # True: the verdict comes from an LLM reading the report (old path); default: from the report  # verify a production build on a fresh database, not the dev server
     explore_after_build: bool = True  # light exploring pass + advisory judge after a verified plan build
     # Phase 11 ablations: turn a component off once to measure what it contributes (brief §9).
     # behavior_test, same_family_judge, ledger_injection, hidden_variants, explorer, decision_report, same_family_verifier

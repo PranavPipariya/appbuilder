@@ -909,6 +909,41 @@ def _make_verifier_backend(project: Project) -> CompositeBackend:
     )
 
 
+def verdict_from_report(report: RunReport) -> Verdict:
+    """The verdict IS the report: pass only when every layer of the deterministic run passed."""
+    return Verdict(git_sha=report.git_sha, workspace_hash=report.workspace_hash,
+                   overall="pass" if report.overall_ok else "fail", static_ok=report.static_ok, boot_ok=report.boot_ok,
+                   hashes_ok=report.hashes_ok, stub_scan_ok=report.stub_scan_ok and report.potemkin_ok,
+                   regression_ok=report.regression_ok and report.hidden_ok, checks=report.checks,
+                   missing_ledger_checks=report.missing_ledger_checks,
+                   stub_findings=[*report.stub_findings, *report.potemkin_findings],
+                   summary=("all verification layers passed" if report.overall_ok else "verification failed; see the report")
+                   + (" (quick re-check)" if report.quick else ""))
+
+
+def harness_verifier(project: Project, v_runner, recorder: "VerdictRecorder", tracer: Tracer):
+    """A verifier with no model in the loop: run the deterministic pipeline, turn the report into the
+    verdict, record it. An Opus verifier once spent 30 calls (~$0.90) exploring files instead of running
+    verification and then returned a malformed verdict; the harness overrode its verdict anyway (F50)."""
+    from langchain_core.messages import AIMessage
+    from langgraph.graph import END, START, MessagesState, StateGraph
+
+    async def verify(state: MessagesState) -> dict:
+        if isinstance(v_runner, VerificationRunner) and nothing_built(project):
+            tracer.write({"type": "verify_refused", "role": "verifier", "reason": "nothing built yet"})
+            return {"messages": [AIMessage(content="NOT RUN: nothing has been built yet; call `builder` first.")]}
+        await asyncio.to_thread(recorder._clear_latest_verdict)
+        report = await asyncio.to_thread(v_runner.run, tracer.run_id)
+        await asyncio.to_thread(recorder._record, {"structured_response": verdict_from_report(report)})
+        return {"messages": [AIMessage(content=report.format_for_agent())]}
+
+    g = StateGraph(MessagesState)
+    g.add_node("verify", verify)
+    g.add_edge(START, "verify")
+    g.add_edge("verify", END)
+    return g.compile()
+
+
 def nothing_built(project: Project) -> bool:
     """First turn and no change to the template yet."""
     return int(project.meta.get("turn", 0) or 0) == 0 and not project.dirty_files()
@@ -1062,6 +1097,10 @@ def build_verifier_subagents(
         ],
     }
 
+    if not settings.llm_verifier and isinstance(v_runner, VerificationRunner):
+        recorder._clear_latest_verdict()
+        verify_spec = {"name": "verifier", "description": VERIFIER_DESCRIPTION,  # type: ignore[assignment]
+                       "runnable": harness_verifier(project, v_runner, recorder, tracer)}
     done_gate = DoneGate(project, ledger, tracer, max_rejections=max_gate_rejections)
     return VerifierBundle(author_spec=author_spec, verify_spec=verify_spec, runner=v_runner, done_gate=done_gate)
 

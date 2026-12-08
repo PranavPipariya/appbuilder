@@ -92,3 +92,27 @@ def test_harness_sends_the_first_delegation_to_the_builder(tmp_path):
     assert bf._refuse(call("builder")) is None
     (p.app / "src" / "app" / "page.tsx").write_text("export default function P() { return null }\n")
     assert bf._refuse(call("verifier")) is None                              # once something exists, verify freely
+
+
+def test_verifier_without_a_model_records_the_reports_verdict(tmp_path):
+    import asyncio
+    from appbuilder.checks import CheckResult, RunReport, VerificationRunner
+    from appbuilder.ledger import Ledger
+    from appbuilder.trace import Tracer
+    from appbuilder.verifier import VerdictRecorder, harness_verifier, load_latest_verdict
+    from appbuilder.workspace import Project
+    p = Project.create("v", root=tmp_path)
+    (p.app / "src" / "app" / "page.tsx").write_text("export default function P() { return null }\n")
+    led, tr, seen = Ledger(p.harness / "intent"), Tracer(harness_dir=p.harness), []
+
+    class Runner(VerificationRunner):
+        def __init__(self): pass
+        def run(self, run_id):
+            return RunReport(run_id=run_id, git_sha=p.head(), workspace_hash="w", hashes_ok=True, static_ok=True, boot_ok=True,
+                             regression_ok=False, checks=[CheckResult(id="UT-01", status="fail", symptom="EXPECTATION: x")])
+
+    rec = VerdictRecorder(p, led, tr, reset_repair=lambda: None, on_verdict=seen.append)
+    out = asyncio.run(harness_verifier(p, Runner(), rec, tr).ainvoke({"messages": [{"role": "user", "content": "verify"}]}))
+    v = load_latest_verdict(p.harness)
+    assert v.overall == "fail" and v.checks[0].id == "UT-01" and seen and seen[0].overall == "fail"
+    assert "UT-01" in out["messages"][-1].content                     # the orchestrator gets the shaped report
