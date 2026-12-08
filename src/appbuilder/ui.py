@@ -545,6 +545,11 @@ class Session:
         self.live.who, self.live.activity = "Coordinator", "is lining up the work"
         if plan_build:
             self.live.done_steps.add("plan")
+            if self.supervisor.last_boot is not None and self.supervisor.last_boot.ok:
+                # The dev server hot-reloads: show the app now and let the user watch it come together.
+                self.console.print(Text.from_markup(
+                    f"  [bold {ACCENT}]◆ watch it come together[/]  [bold #5c9cf5]http://localhost:{self.project.meta['port']}[/]"
+                    "  [dim]updates live as it's built; I'll tell you when it's checked[/]"))
         try:
             while True:
                 await self._stream(payload)
