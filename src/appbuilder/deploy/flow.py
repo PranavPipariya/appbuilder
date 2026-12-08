@@ -94,7 +94,7 @@ SMOKE_JS = r"""
   for (const a of %(apis)s) {
     try { const resp = await page.request.get(a); res.api.push([a, resp.status()]); } catch (e) { res.api.push([a, "error"]); }
   }
-  if (%(signup)s) { try { res.signup = await signUp(page); } catch (e) { res.signup = "failed: " + String(e.message).slice(0, 120); } }
+  if (%(signup)s) { try { res.signup = (await signUp(page, "probe")).email; } catch (e) { res.signup = "failed: " + String(e.message).slice(0, 120); } }
   return res;
 """
 
@@ -102,12 +102,13 @@ SMOKE_JS = r"""
 def smoke(stack: Stack, base_url: str) -> tuple[bool, str]:
     """Non-destructive smoke test against a deployed URL, with a synthetic user."""
     from ..runnerjs import browser_script, run_node
+    from ..tester import HELPERS_JS, PROBE_PRELUDE   # label/role-based sign-up: works on whatever form the builder made
     from ..supervise import discover_routes
     static, _ = discover_routes(stack.project.app)
     pages = [r for r in static if not r.startswith("/api")]
     apis = [r for r in static if r.startswith("/api") and "/auth" not in r]
     body = SMOKE_JS % {"pages": json.dumps(pages), "apis": json.dumps(apis), "signup": "true" if "/sign-up" in pages else "false"}
-    script = browser_script(body).replace('process.env.APP_URL || "http://web:3000"', json.dumps(base_url))
+    script = browser_script(body, PROBE_PRELUDE + HELPERS_JS).replace('process.env.APP_URL || "http://web:3000"', json.dumps(base_url))
     code, out = run_node(stack, script, timeout=300)
     line = next((l for l in reversed(out.splitlines()) if l.startswith("__RESULT__")), None)
     if not line:
