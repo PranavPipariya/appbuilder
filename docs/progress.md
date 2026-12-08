@@ -130,3 +130,25 @@ One entry per phase: what shipped, the decision and the number for the daily dis
 - **Live end to end** (`tests/e2e_spec_tester.py`; two plain-English requirements, no test ids): **12/12, 8 min, $0.056** (builder $0.037, verifier $0.007, orchestrator $0.008, tester $0.0014, reviewer $0.0017). Turn 1: the tester froze one check per requirement, both passing on the first try; first verification green; both requirements promoted to done. Turn 2: an injected signed-out bug in `/api/bookmarks/[id]` was caught (two red verifications), fixed by the builder, green again with the frozen checks untouched. The previous run had missed that bug (F42) and failed its first verification on hashes (F43); both are fixed.
 - **Deploys without a Neon API key:** a `DATABASE_URL` in `~/.appbuilder/deploy.env` is enough. No preview branch; production after approval; the database is claimed by one app.
 - **Spend for this step:** about $0.15 of live runs (three e2e runs, one stopped early on F41) plus $0.0017 for the run that looped (F40).
+
+## Checking on Opus 5, and the revamp after the user's tic-tac-toe build (9 Dec 2026)
+
+- **Models:** with more credit, every checking role moved from Haiku 5.5 to **Opus 5** (Sonnet 5 fallback): spec tester, verifier, reviewer, explorer, and the behavior test that decides which questions to ask. Building stays on DeepSeek V4 Flash. The 5.5-generation Claude models reject forced tool calls (F44).
+- **What went wrong in the user's build** (a realtime multiplayer tic-tac-toe, 16 requirements, $1.03): the tester correctly found the app wasn't built (no Create Room, still the template look) and froze 12 failing checks. The builder then re-read the same file ~200 times over 27 minutes. The loop guard refused every repeat but never ended the turn, and nothing told the user. The plan had also promised "WebSocket realtime", which this stack doesn't do.
+- **Fixes:**
+  - **Stuck stop.** After 3 refused calls in a row with no change to the code, the builder's turn ends with a `STUCK:` report. The coordinator tells the user in one sentence and tries a different approach; if it's stuck twice on the same thing, it asks whether to simplify or defer. Loop and edit-churn prompts no longer interrupt the user (opt-in with `ask_user`).
+  - **Builder boost.** The cheap model gets the first try each turn. After 2 failed verifications in a row, or a stuck stop, the builder switches to DeepSeek V4 Pro (`builder_boost_model`) for the rest of the turn, with a one-line notice.
+  - **Skill files** (`src/appbuilder/skills/*/SKILL.md`, Agent Skills format). Six skills, each with Planning, Building and Testing sections: `realtime-multiplayer`, `sharing-and-invites`, `accounts-and-privacy`, `lists-and-records`, `spec-writing` (how much the user cares, precise vs loose, never technical questions for product users), and `stack-limits` (what the stack can't do and the nearest thing to offer: "instant updates", not WebSockets). The builder gets them natively through deepagents' `SkillsMiddleware` on a read-only `/skills/` route. The planner and the tester get the matching sections picked by the harness.
+  - **Interface:**
+    - the plan card is compact (titles and picks; `details` for everything);
+    - after every verification, one line: "your plan: N of M proven · K failing: …";
+    - the panel shows plan progress instead of a raw check count;
+    - the finish card lists every requirement ✓ / ✗ / ○ / later;
+    - the unused "Checks" step left the tracker.
+- **Tests:** 80 unit tests (stuck stop through a real agent, boost switching and reset, skills loading through deepagents' own loader, skill selection).
+- **Plan consistency check.** After your answers and before the plan card, a checker (Opus 5) reads every item: your answers (Q), what you asked for (S), choices made for you (C) and assumptions (A).
+  - **Contradictions:** it fixes them by priority Q > S > C > A, rewording or dropping the lower item.
+  - **Its fixes are limited:** the harness, not the checker, enforces the priority, so a fix aimed at one of your answers becomes a question instead of an edit.
+  - **Clashes between two of your own items** are asked, with 2–3 options.
+  - **Visibility:** fixes show on the card under "Made consistent". A failed check never blocks planning.
+  - **Live, on the real tic-tac-toe plan:** it caught "anyone with the link can join without an account" vs "sign in before you can join", and reworded the assumption to "accounts required only to create a room". It also caught a clash between two of the user's own answers (spectate vs "game is full") and turned it into a question. 4 unit tests cover the priority rules, the drop/ask flow into the ledger, and a failed check.

@@ -10,7 +10,7 @@ It is scored on two things, and most of the code exists for them:
 Docs:
 - [design brief](docs/design-brief.md) · [runtime addendum](docs/runtime-addendum.md) · [build plan](docs/build-plan.md);
 - [progress log](docs/progress.md): what each phase shipped, measured and cost;
-- [findings F1–F44](docs/phase0-findings.md): what broke and what it changed;
+- [findings F1–F45](docs/phase0-findings.md): what broke and what it changed;
 - [research on Lovable-class builders](docs/research/app-builders.md).
 
 ## Setup
@@ -44,7 +44,8 @@ The first run asks how you want to work (developer or product terms). Projects l
    - design directions;
    - the pages.
 
-   Edit it with `q1 b`, `x2`, `d2`, `a3: <text>`, `-a3`, then type `approve`.
+   Before you see it, a checker reads the whole plan for contradictions. Your answers always win over its assumptions; if two of your own answers clash, it asks.
+   Edit it with `q1 b`, `x2`, `d2`, `a3: <text>`, `-a3` (`details` shows everything), then type `approve`.
 4. **Watch it build.** The pinned panel shows the step (Plan › Build › Verify › Review), who is doing what, files, cost and time. Type to steer it; Esc stops it.
 5. **Watch it get tested.** Each verification builds a clean production copy on a fresh database. A tester that sees only your approved plan uses the app like a person and writes a check per requirement. Each check runs twice; what reproduces is frozen, and you get a ✓/✗ line per requirement. "Done" waits on all of it.
 6. **Iterate.** Ask for changes ("make the cards bigger", "add tags"). Each change is echoed back in one line, kept to its scope, and verified the same way. Bigger features go through `/plan`.

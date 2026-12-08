@@ -353,9 +353,31 @@ class Answerer(Protocol):
 
 
 @dataclass
+class PlanFix:
+    target: str          # S<n> stated requirement · A<n> assumption (1-based, as shown on the card)
+    action: str          # "rewrite" | "drop"
+    statement: str       # the new wording (rewrite) or "" (drop)
+    because: str         # one plain sentence the user reads on the card
+
+
+@dataclass
 class PlanCard:
     result: IntentResult
     answers: list[Answer]
+    fixes: list[PlanFix] = field(default_factory=list)
+
+    def fix_for(self, target: str) -> PlanFix | None:
+        return next((f for f in self.fixes if f.target == target), None)
+
+    def stated(self) -> list[Requirement]:
+        """What the user asked for, after consistency fixes (dropped items removed, rewrites applied)."""
+        out = []
+        for i, r in enumerate(self.draft.stated, 1):
+            f = self.fix_for(f"S{i}")
+            if f and f.action == "drop":
+                continue
+            out.append(r.model_copy(update={"statement": f.statement}) if f else r)
+        return out
 
     @property
     def draft(self) -> IntentDraft:
@@ -370,7 +392,7 @@ class PlanCard:
                              why=f"outside what you asked for; picking it adds: {richest.label}"))
         return out
 
-    def assumptions(self) -> list[Assumption]:
+    def raw_assumptions(self) -> list[Assumption]:
         """The draft's assumptions plus every question that wasn't asked (folded by the behavior test)."""
         out = list(self.draft.assumptions)
         for c in self.result.folded:
@@ -379,13 +401,108 @@ class PlanCard:
                                   category=c.category, reversibility=c.reversibility, source="default"))
         return out
 
+    def assumptions(self) -> list[Assumption]:
+        """Assumptions after consistency fixes: a contradicted one is dropped or reworded to agree."""
+        out = []
+        for i, a in enumerate(self.raw_assumptions(), 1):
+            f = self.fix_for(f"A{i}")
+            if f and f.action == "drop":
+                continue
+            out.append(a.model_copy(update={"statement": f.statement}) if f else a)
+        return out
 
-async def run_plan(result: IntentResult, answerer: Answerer) -> tuple[PlanCard, Review]:
+
+class PlanConflict(BaseModel):
+    items: list[str] = Field(description="Keys of the items that contradict each other, e.g. ['Q1', 'A3']")
+    problem: str = Field(description="One plain sentence: what contradicts what")
+    resolution: Literal["rewrite", "drop", "ask"] = Field(
+        description="rewrite or drop the LOWER-priority item so it agrees; ask only when two of the user's own items conflict")
+    target: str = Field(default="", description="Key of the item to rewrite or drop (the lowest-priority one)")
+    new_statement: str = Field(default="", description="For rewrite: the target's new wording, consistent with the others")
+    question: str = Field(default="", description="For ask: the question to put to the user, in their words")
+    options: list[str] = Field(default_factory=list, description="For ask: 2-3 short answers")
+
+
+class ConsistencyReport(BaseModel):
+    conflicts: list[PlanConflict] = Field(default_factory=list)
+
+
+CONSISTENCY_PROMPT = """You check a plan for an app before the user approves it. Items are keyed:
+- Q<n>: the user's answers to questions (highest priority: the user chose these)
+- S<n>: what the user asked for (their request, as requirements)
+- C<n>: choices made for the user (reversible defaults)
+- A<n>: assumptions the planner added (lowest priority)
+
+Find only REAL contradictions: two items that can't both be true in the same app (e.g. "anyone with the
+link can join without an account" vs "you must sign in before you can join"), or an item that quietly
+undoes the user's answer. Ignore overlaps, duplicates that agree, and style differences.
+
+For each one, fix the LOWEST-priority item (A below C below S below Q): rewrite it so it agrees with the
+higher one (keep whatever part still applies, e.g. "Sign in to create a room; joining by link needs no
+account"), or drop it if nothing of it survives. Only if two items of the SAME top priority conflict
+(Q vs Q, S vs S, Q vs S), use resolution=ask with one short question and 2-3 options. Return no conflicts
+if there are none; most plans have none."""
+
+_PRIORITY = {"Q": 4, "S": 3, "C": 2, "A": 1}
+
+
+def plan_items(card: PlanCard) -> dict[str, str]:
+    d, items = card.draft, {}
+    for i, a in enumerate(card.answers, 1):
+        items[f"Q{i}"] = f"{a.candidate.topic}: {a.label}. " + " ".join(a.criteria)
+    for i, r in enumerate(d.stated, 1):
+        items[f"S{i}"] = f"{r.title}: {r.statement}"
+    for i, c in enumerate(card.result.choices, 1):
+        o = c.options[max(0, min(c.recommended, len(c.options) - 1))]
+        items[f"C{i}"] = f"{c.topic}: {o.label}. " + " ".join(o.implies)
+    for i, a in enumerate(card.raw_assumptions(), 1):
+        items[f"A{i}"] = f"{a.title}: {a.statement}"
+    return items
+
+
+def resolve_conflicts(card: PlanCard, report: ConsistencyReport) -> list[PlanConflict]:
+    """Apply what the harness may decide on its own; return what has to be asked. The harness, not the
+    checker, enforces priority: a fix aimed at a higher-priority item becomes a question."""
+    items, to_ask = plan_items(card), []
+    for c in report.conflicts:
+        keys = [k for k in c.items if k in items]
+        if len(keys) < 2:
+            continue
+        lowest = min(keys, key=lambda k: _PRIORITY.get(k[0], 0))
+        top = max(_PRIORITY.get(k[0], 0) for k in keys)
+        fixable = c.resolution in ("rewrite", "drop") and c.target == lowest and _PRIORITY.get(lowest[0], 0) < top \
+            and lowest[0] in ("S", "A") and not card.fix_for(lowest)
+        if fixable and (c.resolution == "drop" or c.new_statement.strip()):
+            card.fixes.append(PlanFix(lowest, c.resolution, c.new_statement.strip(), c.problem.strip()))
+        elif c.question and len(c.options) >= 2:
+            to_ask.append(c)
+    return to_ask
+
+
+async def check_consistency(card: PlanCard, *, settings: Settings, tracer: Tracer, model: BaseChatModel | None = None) -> ConsistencyReport:
+    m, mw = role_stack("verifier", settings, tracer, model_override=model, trace_role="plan-check")
+    agent = _structured(m, mw, ConsistencyReport, CONSISTENCY_PROMPT)
+    body = "\n".join(f"{k}: {v}" for k, v in plan_items(card).items())
+    return (await agent.ainvoke({"messages": [{"role": "user", "content": body}]}))["structured_response"]
+
+
+async def run_plan(result: IntentResult, answerer: Answerer, *, checker=None) -> tuple[PlanCard, Review]:
+    """Ask the blocking questions, check the whole plan for contradictions (fixing what the user's own
+    priorities settle, asking about the rest), then show the plan card."""
     answers: list[Answer] = []
     for n, rnd in enumerate(result.rounds, 1):
         for c in rnd:
             answers.append(await answerer.answer(c, n))
     card = PlanCard(result=result, answers=answers)
+    if checker is not None:
+        try:
+            for k, conflict in enumerate(resolve_conflicts(card, await checker(card)), 1):
+                q = Candidate(id=f"K{k}", topic=conflict.problem[:80], question=conflict.question,
+                              options=[Option(label=o, implies=[o]) for o in conflict.options[:3]],
+                              recommended=0, reversibility="irreversible", category="behavior")
+                card.answers.append(await answerer.answer(q, len(result.rounds) + 1))
+        except Exception as e:  # a failed check must never block planning; say so on the card instead
+            card.fixes.append(PlanFix("", "note", "", f"consistency check didn't run ({type(e).__name__})"))
     review = await answerer.review(card)
     for c in result.choices:  # non-blocking choices: the recommended default unless the user changed it on the card
         picked = review.choices.get(c.id)
@@ -424,7 +541,7 @@ def apply_plan(ledger: Ledger, card: PlanCard, review: Review, acceptance_dir: P
                 return f"no {k.env_var} provided ({k.provider}); stubbed honestly until it is"
         return None
 
-    for r in d.stated:
+    for r in card.stated():
         why = deferral(r.title + " " + r.statement)
         add(r.title, r.statement, source="stated", category=r.category, reversibility=r.reversibility,
             status="deferred" if why else "approved", reason=why)

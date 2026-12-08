@@ -27,7 +27,7 @@ from rich.table import Table
 from rich.text import Text
 
 from .config import Profile, Settings
-from .intent import apply_plan, draft_intent, run_plan
+from .intent import check_consistency, apply_plan, draft_intent, run_plan
 from .ledger import Ledger
 from .orchestrator import SteeringQueue, build_orchestrator
 from .plancard import TerminalAnswerer
@@ -425,7 +425,10 @@ class Session:
             if asked == 0:
                 self.console.print(Text.from_markup("  [dim]Nothing irreversible is unclear, so no questions — review the plan below.[/]"))
             self.activity = "waiting for you"
-            card, review = await run_plan(result, TerminalAnswerer(self))
+            async def checker(card):
+                lv.who, lv.activity, lv.detail = "Checker", "is reading the whole plan for contradictions", ""
+                return await check_consistency(card, settings=self.settings, tracer=self.tracer)
+            card, review = await run_plan(result, TerminalAnswerer(self), checker=checker)
             if not review.approved:
                 self.console.print("[dim]Plan discarded; nothing was built or recorded.[/]")
                 return

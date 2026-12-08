@@ -51,9 +51,9 @@ class TerminalAnswerer:
         d = card.draft
         cut = (lambda t, n=72: t) if full else (lambda t, n=72: t if len(t) <= n else t[: n - 1].rstrip() + "…")
         parts: list = [Text.from_markup(f"[bold]{E(d.goal)}[/]")]
-        if d.stated:
+        if card.stated():
             t = Table(show_header=False, box=None, padding=(0, 1))
-            for r in d.stated:
+            for r in card.stated():
                 t.add_row("[#7fd88f]•[/]", f"{E(r.title)}" + (f" [dim]— {E(r.statement)}[/]" if full else ""))
             parts += [Text.from_markup("\n[bold]What you'll get[/]"), t]
         if card.answers:
@@ -109,6 +109,15 @@ class TerminalAnswerer:
                 detail = f"{dd.description}; {dd.palette}; {dd.type_hint}" if full else dd.description
                 t.add_row(f"[{ACCENT}]d{i}[/]", f"{mark} [bold]{E(dd.name)}[/] [dim]— {E(cut(detail, 70))}[/]")
             parts += [Text.from_markup("\n[bold]Design direction[/]"), t]
+        if card.fixes:
+            t = Table(show_header=False, box=None, padding=(0, 1))
+            for f in card.fixes:
+                if f.action == "note":
+                    t.add_row("[#f5a742]![/]", f"[dim]{E(f.because)}[/]")
+                    continue
+                what = "dropped" if f.action == "drop" else f"now: {E(cut(f.statement, 80))}"
+                t.add_row("[#7fd88f]✓[/]", f"[bold]{E(f.target)}[/] {what} [dim]— {E(cut(f.because, 90))}[/]")
+            parts += [Text.from_markup("\n[bold]Made consistent[/] [dim](your answers win over my assumptions)[/]"), t]
         missing = [k for k in d.required_keys if k.env_var not in review.keys_provided]
         if missing:
             parts.append(Text.from_markup("\n[bold]Deferred[/] [dim](stubbed honestly until a key is provided)[/]\n" +
