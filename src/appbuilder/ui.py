@@ -474,8 +474,10 @@ class Session:
             self.console.print(Text.from_markup(f"[dim]  planned in {time.time() - self.run_started:.0f}s · ${self.tracer.run_cost():.4f}[/]"))
             self.activity = "idle"
         if approved:
-            await self.run_turn(f"The plan is approved (ledger v{self.ledger.version}). Build it: author the checks first, "
-                                "then build, then verify until the gate passes.", plan_build=True)
+            order = ("call `builder` right away with the approved plan, then `verifier`; fix and verify until the gate "
+                     "passes (checks are written during verification)" if self.settings.check_mode == "spec_tester"
+                     else "author the checks first, then build, then verify until the gate passes")
+            await self.run_turn(f"The plan is approved (ledger v{self.ledger.version}). Build it: {order}.", plan_build=True)
             if self.latest_verdict is not None and self.latest_verdict.overall == "pass" and self.settings.explore_after_build and not self.settings.off("explorer"):
                 await self.post_verify(explore_probes=3, judge=True)
 
