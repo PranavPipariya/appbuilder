@@ -53,6 +53,7 @@ class Escalation(AgentMiddleware):
             return None  # same code verified again: not a new attempt
         self.last_ws = rep.get("workspace_hash")
         checks = [*rep.get("checks", []), *rep.get("hidden_checks", [])]
+        checks = [c for c in checks if c["status"] in ("pass", "fail", "error")]  # a test that didn't run isn't an attempt
         for c in checks:  # record the whole run first, then judge it
             cid, ok = c["id"], c["status"] == "pass"
             self.history[cid].append("P" if ok else "F")

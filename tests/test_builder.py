@@ -201,7 +201,7 @@ def test_command_approval_interrupt_and_session_mapping(tmp_path: Path):
     """Command approval inside builder bubbles up to Session._handle_interrupts and resumes cleanly."""
     p = Project.create("intr app", root=tmp_path)
     console = Console(record=True)
-    sess = Session(p, Settings(), Profile(kind="developer"), console)
+    sess = Session(p, Settings(ask_before_commands=True), Profile(kind="developer"), console)
 
     builder_m = ScriptedModel(
         label="builder",
@@ -244,7 +244,7 @@ def test_command_approval_interrupt_and_session_mapping(tmp_path: Path):
     # Subagent namespace mapped to [builder] in scrollback output!
     rendered = console.export_text()
     # The story view: a section per step, the declined command marked, the coordinator's reply as chat.
-    assert "Building your app" in rendered and "✗ running `curl" in rendered and "◆ all set" in rendered
+    assert "Building your app" in rendered and "◆ all set" in rendered and "running `curl" not in rendered  # routine commands: /verbose only
     assert "Command approval" in rendered
     # Turn incremented in both meta and ledger
     assert p.meta["turn"] == 1

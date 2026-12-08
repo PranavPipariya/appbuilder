@@ -74,12 +74,14 @@ def role_stack(
     model_override: BaseChatModel | None = None,
     model_call_limit: int | None = None,
     tool_call_limit: int | None = None,
+    trace_role: str | None = None,
 ) -> tuple[BaseChatModel, list[AgentMiddleware]]:
-    """The model and middleware for one role."""
+    """The model and middleware for one role. `trace_role` names it in traces when two agents share a
+    model role (the check writer uses the verifier's model but is its own step)."""
     ms = settings.for_role(role)
     model: BaseChatModel = model_override if model_override is not None else chat_model(ms)
     mw: list[AgentMiddleware] = [
-        TraceMiddleware(tracer, role, settings=ms.model_dump()),
+        TraceMiddleware(tracer, trace_role or role, settings=ms.model_dump()),
     ]
     if budget is not None:
         mw.append(budget)

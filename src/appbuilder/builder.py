@@ -69,9 +69,17 @@ under `/app/`.
      an old table (like `note`) and adds a new table. Generate in two steps instead: first remove
      the old table and run `pnpm db:generate --name drop_note`, then add your new table(s) and
      run `pnpm db:generate --name add_<name>`, then run `pnpm db:migrate`.
+     There is no `psql` in the container: change the database ONLY through `src/db/schema.ts` plus
+     those two commands. Never hand-write SQL, migration runners or seed scripts.
+   - The checks sign up their own fresh users and create their own data. Never seed users or demo
+     records for them, and never hard-code test accounts in the app.
+   - Next.js 16 renamed `middleware.ts` to `proxy.ts` (`export function proxy(request)` in `src/proxy.ts`).
+     Prefer protecting pages on the server instead: in the page (or a layout), `const session =
+     await getSession(); if (!session) redirect("/sign-in");` — inside `<Suspense>` per the Cache
+     Components rule below. Don't search `node_modules` docs for this.
 5. **UI, accessibility & security conventions:**
-   - If `/acceptance/contract.json` exists, match its routes, accessible names, `data-testid`
-     values, and seed users exactly. Copy every test id verbatim from the contract; never build a
+   - If `/acceptance/contract.json` exists, match its routes, accessible names and `data-testid`
+     values exactly. Copy every test id verbatim from the contract; never build a
      test id from data (e.g. `section-${status}` turns `want_to_read` into `section-want_to_read`
      when the contract says `section-want-to-read`). When a check fails with
      "getByTestId('x') … not visible", grep `/app/src` for the exact string `x` first.

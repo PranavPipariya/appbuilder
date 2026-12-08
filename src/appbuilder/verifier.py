@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Literal
@@ -374,7 +375,8 @@ any application code is built.
 1. **Coverage:** Every `APPROVED` (non-`DEFERRED`) ledger entry MUST have at least one linked visible check.
    Do NOT author checks for `DEFERRED`, `PROPOSED`, or `REJECTED` entries. Do NOT copy or rely on `template.spec.ts`.
    Write ONLY `*.spec.ts` files under `/acceptance/` (no `.sha256` or helper text files).
-2. **Concise Check IDs:** Write ONE cohesive file `/acceptance/app.spec.ts` with 4–6 crisp tests total.
+2. **Concise Check IDs:** Write ONE cohesive file `/acceptance/app.spec.ts`: one test per approved entry
+   (plus a negative where it matters), each short and independent.
    Start every Playwright `test(...)` title with a short check ID in brackets, e.g.
    `test("[AC-01a] user creates a bookmark and it persists in Postgres", ...)` and
    `test("[AC-01n] negative: unauthenticated API requests return 401", ...)`.
@@ -399,7 +401,15 @@ any application code is built.
      because `user` is a reserved SQL keyword.
    - After signing up, wait for the auth redirect to complete (`await page.waitForURL((u) => !u.pathname.includes("/sign-up"))`)
      and navigate to the feature route if needed (unless the contract specifies an exact post-auth redirect URL).
-   - Use `test.describe.configure({ mode: "serial" })` when tests in one file build on earlier records.
+   - **Every test is independent and self-contained.** Never use serial mode (`mode: "serial"`,
+     `describe.serial`) and never pass state between tests through outer `let` variables: one failure would
+     skip every later test, and a skipped test proves nothing. A test that needs a club, a member and an
+     invite creates all of them itself, inside that test, through the UI or the app's API.
+   - **Never rely on pre-existing users or data** (no fixed emails like `alice@test.com`, no seed scripts,
+     no `seed_users` from the contract): write one helper, e.g. `async function newUser(page, label)`, that
+     signs up a fresh user with a unique email (`${label}-${run}-${Math.random().toString(36).slice(2, 8)}@test.com`)
+     and waits for the post-sign-up redirect; call it in every test that needs a user. A second user is a
+     second `browser.newContext()` with its own `newUser`.
    - Before asserting that something does NOT happen (no error text, no element, no row), first wait for the
      request that would cause it (`const r = page.waitForResponse(...)`; click; `await r`) and assert its status
      is below 500. An absence check made right after a click passes before the server has answered.
@@ -454,6 +464,22 @@ You CANNOT edit application code (`/app/**`) and you CANNOT edit acceptance chec
 
 
 # ------------------------------------------------------------------ middleware for author & verifier
+
+_SERIAL = re.compile(r"""mode\s*:\s*["']serial["']|describe\.serial""")
+_FIXED_EMAIL = re.compile(r"""["'][\w.+-]+@[\w-]+(?:\.[\w-]+)+["']""")
+
+
+def spec_problem(source: str) -> str | None:
+    """Structural rules a check file must follow so one failure can't hide the rest (it did: a serial
+    block turned 1 failure into 16) and checks never depend on data the builder had to seed."""
+    if _SERIAL.search(source):
+        return ("serial mode makes one failure skip every later test, and a skipped test proves nothing. "
+                "Make each test independent: it creates its own users and records inside the test.")
+    if m := _FIXED_EMAIL.search(source):
+        return (f"{m.group(0)} is a fixed account that only exists if someone seeds it. Sign up a fresh user "
+                "per test with a unique email built from `run` and a random suffix (a template literal).")
+    return None
+
 
 class CheckAuthorGuard(AgentMiddleware):
     """Protects already-hashed specs from silent edits and freezes hashes when authoring finishes."""
@@ -512,6 +538,10 @@ class CheckAuthorGuard(AgentMiddleware):
                 name=tc["name"],
                 status="error",
             )
+        args = tc.get("args") or {}
+        body = str(args.get("content") or args.get("new_string") or "")
+        if problem := spec_problem(body):
+            return ToolMessage(content=f"Blocked: {problem}", tool_call_id=tc["id"], name=tc["name"], status="error")
         hp = hashes_path(self.project.harness)
         if not hp.is_file() or self._allow_overwrite():
             return None
@@ -907,6 +937,7 @@ def build_verifier_subagents(
         model_override=verifier_model,
         model_call_limit=15,
         tool_call_limit=40,
+        trace_role="verifier_author",
     )
     author_strategy, reset_author_repair = make_repair_strategy(AuthoringResult, max_repairs=1)
     author_guard = CheckAuthorGuard(project, reset_repair=reset_author_repair, allow_overwrite=allow_reauthor)

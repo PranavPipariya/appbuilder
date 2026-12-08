@@ -99,10 +99,12 @@ def short_path(p: str) -> str:
 def _args(ev: dict) -> dict:
     a = ev.get("args") or {}
     if isinstance(a, dict) and "_clipped" in a:
+        raw = str(a["_clipped"])
         try:
-            return json.loads(a["_clipped"] + "\"}")
+            return json.loads(raw + "\"}")
         except Exception:
-            return {}
+            # Large writes are clipped mid-content; the short keys are still readable.
+            return {k: json.loads(f'"{v}"') for k, v in re.findall(r'"(file_path|path|command|subagent_type)":\s*"((?:[^"\\]|\\.)*)"', raw)}
     return a if isinstance(a, dict) else {}
 
 
@@ -347,7 +349,7 @@ class Story:
         if typ != "tool_call":
             return
         tool, status, head = ev.get("tool", ""), ev.get("status"), ev.get("result_head") or ""
-        args = ev.get("args") if isinstance(ev.get("args"), dict) else {}
+        args = _args(ev)
         if self.verbose():
             self.c.print(Text(f"    {role} › {tool} {('✗ ' + head[:100]) if status == 'error' else ''}", style=BAD if status == "error" else MUTED))
         if tool in ("write_file", "edit_file") and status != "error":
@@ -363,16 +365,24 @@ class Story:
         elif tool == "execute":
             st.commands += 1
             cmd = str(args.get("command", ""))
-            important = any(k in cmd for k in ("build", "typecheck", "lint", "db:", "install", "add "))
-            if important or status == "error" or "[exit 0]" not in head and "exit 0" not in head:
-                ok = status != "error" and ("exit 0" in head or "[exit 0]" in head or "Command succeeded" in head)
+            code = ev.get("exit")
+            ok = status != "error" and code == 0
+            important = any(k in cmd for k in ("build", "typecheck", "tsc", "lint", "eslint", "db:", "drizzle", "install", "pnpm add"))
+            if important:
+                # Failing a typecheck mid-build is the loop working, not an alarm: say what was found.
                 self.flush()
-                line = Text(f"  {'✓' if ok else '✗'} ", style=OK if ok else BAD)
-                line.append(humanize(role, "execute", {"command": cmd}), style="")
-                if not ok:
-                    first = next((l for l in head.splitlines() if l.strip() and not l.startswith("[")), "")
-                    line.append(f"  {first[:90]}", style=MUTED)
+                if ok:
+                    line = Text("  ✓ ", style=OK)
+                    line.append(humanize(role, "execute", {"command": cmd}))
+                else:
+                    line = Text("  ↻ ", style=WARN)
+                    line.append(humanize(role, "execute", {"command": cmd}))
+                    found = re.search(r"\d+ (?:type|lint) error\(s\)", head)
+                    first = found.group(0) if found else next((l for l in head.splitlines() if l.strip() and not l.startswith(("[", "$", "exit"))), "failed")
+                    line.append(f"  {first[:70]} · fixing", style=MUTED)
                 self.c.print(line, no_wrap=True, overflow="ellipsis")
+            elif self.verbose():
+                self.c.print(Text(f"    $ {cmd[:100]}  → exit {code}", style=MUTED), no_wrap=True, overflow="ellipsis")
         elif status == "error":
             st.errors += 1
 

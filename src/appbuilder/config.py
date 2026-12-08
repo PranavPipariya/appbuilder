@@ -41,7 +41,7 @@ def _default_models() -> dict[str, ModelSettings]:
     checker_side = ModelSettings(model="anthropic/claude-haiku-5.5", fallback="google/gemini-3.1-flash-lite")
     return {
         "orchestrator": builder_side,
-        "intent": builder_side.model_copy(update={"show_reasoning": True}),
+        "intent": builder_side.model_copy(update={"show_reasoning": True, "max_tokens": 16000}),  # reasoning alone hit 6.7k of 8k
         "builder": builder_side.model_copy(update={"max_tokens": 16000}),
         "verifier": checker_side,
         "explorer": checker_side,
@@ -55,6 +55,7 @@ class Settings(BaseModel):
     budget_cap_usd: float = 2.0
     question_timeout_s: int | None = 60  # None = off; Plan mode never times out
     playwright_workers: int = 2
+    ask_before_commands: bool = False  # True = pause for approval on commands outside the allow-list
     explore_after_build: bool = True  # light exploring pass + advisory judge after a verified plan build
     # Phase 11 ablations: turn a component off once to measure what it contributes (brief §9).
     # behavior_test, same_family_judge, ledger_injection, hidden_variants, explorer, decision_report, same_family_verifier

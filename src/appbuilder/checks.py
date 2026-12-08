@@ -780,10 +780,11 @@ def parse_playwright_report(
                 runs = t.get("results") or []
                 last = runs[-1] if runs else {}
                 raw_status = str(last.get("status") or t.get("status") or "")
-                if raw_status in ("passed", "expected"):
-                    status: Literal["pass", "fail", "skipped", "error"] = "pass"
-                elif raw_status == "skipped":
-                    status = "skipped"
+                if not runs or raw_status in ("skipped", "interrupted"):
+                    # Never ran (e.g. after an earlier failure in its group): it proves nothing either way.
+                    status: Literal["pass", "fail", "skipped", "error"] = "skipped"
+                elif raw_status in ("passed", "expected"):
+                    status = "pass"
                 elif raw_status in ("failed", "timedOut", "unexpected"):
                     status = "fail"
                 else:

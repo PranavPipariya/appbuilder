@@ -1,8 +1,10 @@
 """The builder's sandbox: files on the host-side bind mount of app/, commands inside the
 project's `web` container (brief §4.4, addendum A#6, A#9, A#15).
 
-- Commands go through an allow-list. Anything else pauses for the user's approval.
-  Long-lived processes (dev server, workers) are refused: the supervisor owns them (A#18).
+- Commands go through a policy. Refused: long-lived processes (the supervisor owns them, A#18),
+  git writes, writes or cd outside /app, broad rm. Everything else runs: the container is the
+  sandbox (it holds no harness secrets; the OpenRouter key never reaches it), so asking the user
+  mid-build buys nothing. `Settings.ask_before_commands` brings back the approval prompt.
 - Every command has a timeout; on timeout the whole process group inside the container
   is killed (Phase 0 finding F5) and a structured result is returned.
 - Output is shaped at the source: errors extracted and deduplicated, the full log saved
@@ -172,6 +174,11 @@ def shape(output: str, exit_code: int, log_ref: str, limit: int = 4000) -> str:
 
 # ---------------------------------------------------------------- backend
 
+def ask_user(command: str, reason: str) -> bool:
+    """Pause the graph and ask the user (only when Settings.ask_before_commands is on)."""
+    return bool(interrupt({"type": "command_approval", "command": command, "reason": reason}))
+
+
 class DockerSandbox(FilesystemBackend, SandboxBackendProtocol):
     """Files via app/ on the host; commands via `docker exec` in the web container."""
 
@@ -182,7 +189,8 @@ class DockerSandbox(FilesystemBackend, SandboxBackendProtocol):
         self.container = container
         self._logs_dir = logs_dir
         self.default_timeout = default_timeout
-        self._approve = approve or (lambda command, reason: bool(interrupt({"type": "command_approval", "command": command, "reason": reason})))
+        # None = run everything the policy doesn't refuse (the default); a callable asks first.
+        self._approve = approve
         self._read_hashes: dict[str, str] = {}
         self._lock = threading.Lock()
         self._seq = 0
@@ -261,7 +269,7 @@ class DockerSandbox(FilesystemBackend, SandboxBackendProtocol):
         verdict = classify(command)
         if verdict.decision == "deny":
             return ExecuteResponse(output=f"Refused: {verdict.reason}", exit_code=126, truncated=False)
-        if verdict.decision == "approve" and not self._approve(command, verdict.reason):
+        if verdict.decision == "approve" and self._approve is not None and not self._approve(command, verdict.reason):
             return ExecuteResponse(output=f"Not run: the user declined `{command}` ({verdict.reason}). Find another way.",
                                    exit_code=126, truncated=False)
         return self.run(command, timeout=timeout)

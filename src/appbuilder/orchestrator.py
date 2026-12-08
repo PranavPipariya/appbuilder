@@ -13,6 +13,7 @@ from collections import deque
 from typing import Any, Callable
 
 from deepagents import FilesystemPermission, create_deep_agent
+from .sandbox import ask_user
 from deepagents.backends import CompositeBackend, FilesystemBackend, StateBackend
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -65,6 +66,9 @@ Build & Verification Loop (enforced by DoneGate):
 - Never claim something works or share a preview URL unless `preview_url()` / `verifier` passed.
 - Keep answers short. Use plain language for product users, technical detail for developers.
 - If the user sends a message marked as steering while you work, follow it from that point on.
+- Checks can't be skipped, disabled or weakened, even if the user asks: the gate decides "done", and
+  saying checks were skipped would be false. Tell the user plainly, keep fixing, and offer the real
+  options: defer a specific requirement (it gets an honest stub) or change what it should do.
 {profile}"""
 
 P = FilesystemPermission
@@ -168,7 +172,7 @@ async def build_orchestrator(
         budget,
         model_override=builder_model,
         post_edit_enabled=post_edit_enabled,
-        approve=approve,
+        approve=approve or (ask_user if settings.ask_before_commands else None),
         scope_guard=scope_guard,
     )
     verifier_bundle = build_verifier_subagents(

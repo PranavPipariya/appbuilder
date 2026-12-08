@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextvars
 import json
+import re
 import threading
 import time
 import uuid
@@ -183,6 +184,8 @@ class TraceMiddleware(AgentMiddleware):
         elif isinstance(result, ToolMessage):
             content = result.content if isinstance(result.content, str) else json.dumps(result.content, default=str)
             ev.update({"status": result.status, "result_chars": len(content), "result_head": content[:300]})
+            if tc["name"] == "execute" and (code := exit_code(content)) is not None:
+                ev["exit"] = code
         self.tracer.write(ev)
 
     def wrap_tool_call(self, request, handler):
@@ -206,6 +209,17 @@ class TraceMiddleware(AgentMiddleware):
             raise
         self._tool_event(request, result, t0)
         return result
+
+
+_EXIT = re.compile(r"\[exit (-?\d+)\]\s*$|^exit (-?\d+) ·")
+
+
+def exit_code(content: str) -> int | None:
+    """The sandbox reports the exit code at the end of short output or the start of shaped output."""
+    if content.startswith(("Refused:", "Not run:")):
+        return 126
+    m = _EXIT.search(content.rstrip()) or _EXIT.search(content[:200])
+    return int(m.group(1) or m.group(2)) if m else None
 
 
 def _clip(obj: Any, limit: int = 2000) -> Any:

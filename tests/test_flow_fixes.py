@@ -1,0 +1,49 @@
+"""The fixes from the first from-scratch build: independent checks, no mid-build approvals,
+honest command status, and never-run tests that don't count as attempts."""
+
+from appbuilder.escalate import Escalation
+from appbuilder.sandbox import DockerSandbox
+from appbuilder.trace import exit_code
+from appbuilder.ui_live import _args
+from appbuilder.verifier import spec_problem
+
+
+def test_serial_and_fixed_accounts_are_refused():
+    assert spec_problem('test.describe.configure({ mode: "serial" });')
+    assert spec_problem("test.describe.serial('x', () => {})")
+    assert spec_problem('const OWNER = { email: "alice@test.com", password: "x" };')
+    ok = 'const email = `owner-${run}-${Math.random().toString(36).slice(2, 8)}@test.com`;'
+    assert spec_problem(ok) is None
+
+
+def test_exit_code_read_from_either_end():
+    assert exit_code("built\n[exit 0]") == 0
+    assert exit_code("exit 2 · 3 type error(s)\nsrc/a.ts:1") == 2
+    assert exit_code("exit 0 · 900 lines (shaped)\n-- tail --\n[full log: x]") == 0
+    assert exit_code("Refused: git writes") == 126
+    assert exit_code("no marker") is None
+
+
+def test_clipped_write_still_names_its_file():
+    ev = {"args": {"_clipped": '{"file_path": "/app/src/db/schema.ts", "content": "export const x = \\"long'}}
+    assert _args(ev)["file_path"] == "/app/src/db/schema.ts"
+
+
+def test_sandbox_runs_without_asking_by_default(tmp_path):
+    sb = DockerSandbox(tmp_path, "nope", tmp_path)
+    ran = []
+    sb.run = lambda command, timeout=None: ran.append(command) or "ran"  # type: ignore[method-assign]
+    assert sb.execute("node scripts/x.mjs") == "ran" and ran == ["node scripts/x.mjs"]
+    assert "Refused" in sb.execute("git commit -am x").output
+
+
+def test_skipped_checks_are_not_attempts(tmp_path):
+    esc = Escalation.__new__(Escalation)
+    from collections import defaultdict
+    esc.history, esc.fails, esc.attempts, esc.last_ws = defaultdict(list), defaultdict(int), 3, None
+    esc.escalated_conflicts = set()
+    esc.ledger = type("L", (), {"by_status": lambda self, *a: []})()
+    for i in range(4):
+        esc._report = lambda i=i: {"workspace_hash": str(i), "checks": [{"id": "AC-16n", "status": "skipped", "ledger_id": "I-16"}]}
+        assert esc.observe() is None
+    assert esc.fails["AC-16n"] == 0
