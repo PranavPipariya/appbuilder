@@ -18,7 +18,7 @@ async def _amain(args: argparse.Namespace) -> int:
     try:
         load_openrouter_key()
     except MissingKey as e:
-        console.print(f"[red]{e}[/]")
+        console.print(f"[#e06c75]{e}[/]")
         return 2
     settings = Settings.load()
 
@@ -44,7 +44,7 @@ async def _amain(args: argparse.Namespace) -> int:
         try:
             project, compat = create_imported_project(_P(args.path).expanduser().resolve(), args.name)
         except ValueError as e:
-            console.print(f"[red]{e}[/]")
+            console.print(f"[#e06c75]{e}[/]")
             return 1
         console.print(f"compatibility: [bold]{compat.level}[/]" + "".join(f"\n  • {r}" for r in compat.reasons))
         stack, tracer, ledger = Stack(project), Tracer(harness_dir=project.harness, phase="import"), Ledger(project.harness / "intent")
@@ -55,7 +55,7 @@ async def _amain(args: argparse.Namespace) -> int:
         with console.status("recording a behavior baseline before anything changes…"):
             ex = await explore(project, stack, ledger, settings=settings, tracer=tracer, max_probes=5, baseline=True)
         ids = baseline_specs(project, ex.probes)
-        console.print(f"[green]✓[/] baseline: {len(ids)} existing behavior(s) frozen as checks ({', '.join(ids) or 'none'}) · ${tracer.run_cost():.4f}")
+        console.print(f"[#7fd88f]✓[/] baseline: {len(ids)} existing behavior(s) frozen as checks ({', '.join(ids) or 'none'}) · ${tracer.run_cost():.4f}")
     elif args.cmd == "resume":
         slug = args.name or (Project.list()[0].slug if Project.list() else None)
         if not slug:

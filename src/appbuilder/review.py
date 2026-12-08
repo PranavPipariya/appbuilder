@@ -19,6 +19,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from pydantic import BaseModel, Field
 from rich.markup import escape as E
 from rich.panel import Panel
+from .ui_live import block
 from rich.table import Table
 
 from .config import Settings
@@ -117,21 +118,21 @@ def render_report(data: dict, *, top: int | None = 3) -> Panel:
     t = Table(show_header=False, box=None, padding=(0, 1))
     un = data.get("unrequested", [])
     for i, u in enumerate(un[:top] if top else un, 1):
-        tag = "[dim]reasonable[/]" if u["reasonable"] else "[yellow]creep[/]"
+        tag = "[dim]reasonable[/]" if u["reasonable"] else "[#f5a742]creep[/]"
         t.add_row(f"[#8B5CF6]u{i}[/]", f"{E(u['summary'])} {tag} [dim]({E(', '.join(u['files'][:3]))}) · /revert {i}[/]")
     for s in (data.get("stubs", [])[:top] if top else data.get("stubs", [])):
-        t.add_row("[yellow]stub[/]", f"{E(s['what'])} [dim]— {E(s['where'])}[/]")
+        t.add_row("[#f5a742]stub[/]", f"{E(s['what'])} [dim]— {E(s['where'])}[/]")
     for d in (data.get("decisions", [])[:top] if top else data.get("decisions", [])):
         alts = ", ".join(d["alternatives"][:3])
         t.add_row("[dim]chose[/]", f"{E(d['decision'])}: [bold]{E(d['chosen'])}[/] [dim](not {E(alts)})[/]")
     for e in data.get("expansions", []):
-        t.add_row("[yellow]scope+[/]", f"{E(', '.join(e['paths']))} [dim]— {E(e['reason'])}[/]")
+        t.add_row("[#f5a742]scope+[/]", f"{E(', '.join(e['paths']))} [dim]— {E(e['reason'])}[/]")
     more = ""
     if top:
         hidden = max(0, len(un) - top) + max(0, len(data.get("stubs", [])) - top) + max(0, len(data.get("decisions", [])) - top)
         more = f" · {hidden} more in /decisions" if hidden else ""
     title = f"decision report · turn {data.get('turn')} · {len(un)} unrequested{more}"
-    return Panel(t if t.row_count else "[dim]Nothing unrequested, stubbed or undecided.[/]", title=title, title_align="left", border_style="#8B5CF6")
+    return block(t if t.row_count else "[dim]Nothing unrequested, stubbed or undecided.[/]", title=title, title_align="left", border_style="#fab283")
 
 
 def revert_change(project: Project, data: dict, index: int) -> str:

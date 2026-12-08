@@ -25,6 +25,7 @@ from typing import Callable
 
 from rich.console import Console, Group
 from rich.markup import escape as E
+from rich.box import Box
 from rich.panel import Panel
 from rich.rule import Rule
 from rich.table import Table
@@ -32,14 +33,46 @@ from rich.text import Text
 
 # ------------------------------------------------------------------ design tokens
 
-ACCENT = "#8B5CF6"
-ACCENT_SOFT = "#A78BFA"
-OK = "#22C55E"
-WARN = "#F59E0B"
-BAD = "#EF4444"
-MUTED = "#71717A"
-FAINT = "#3F3F46"
+# The palette is opencode's default dark theme (sst/opencode, packages/tui/src/theme/assets/opencode.json).
+ACCENT = "#fab283"        # primary: peach
+ACCENT_SOFT = "#5c9cf5"   # secondary: blue (links, file activity)
+INFO = "#56b6c2"
+OK = "#7fd88f"
+WARN = "#f5a742"
+BAD = "#e06c75"
+TEXT = "#eeeeee"
+MUTED = "#808080"
+FAINT = "#3c3c3c"         # borderSubtle
+BORDER = "#484848"
+PANEL = "#141414"         # backgroundPanel
+ELEMENT = "#1e1e1e"       # backgroundElement
+INK = "#0a0a0a"           # background; text on a chip
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+
+# opencode draws blocks as a thick left bar over a raised background, no box.
+BAR = Box("┃   \n┃   \n┃   \n┃   \n┃   \n┃   \n┃   \n┃   \n")
+_NAMED = {"dim": BORDER, "yellow": WARN, "red": BAD, "green": OK, "#8B5CF6": ACCENT, "blue": ACCENT_SOFT}
+
+
+def block(body="", title=None, title_align=None, border_style=None, subtitle=None, padding=(0, 2), **_) -> Panel:
+    """A drop-in for Panel(...) in opencode's style: left bar in the block's colour, raised background,
+    the title as a muted first line."""
+    color = _NAMED.get(border_style or "", border_style) or ACCENT
+    parts: list = []
+    if title:
+        t = title if isinstance(title, Text) else Text.from_markup(str(title))
+        t.stylize_before(f"bold {color}", 0, len(t))
+        parts += [t]
+    if isinstance(body, str):
+        body = Text.from_markup(body)
+    parts.append(body)
+    if subtitle:
+        parts.append(Text.from_markup(str(subtitle), style=MUTED))
+    return Panel(Group(*parts), box=BAR, border_style=color, style=f"on {PANEL}", padding=padding, expand=True)
+
+
+def chip(label: str, color: str = ACCENT) -> Text:
+    return Text(f" {label} ", style=f"bold {INK} on {color}")
 
 STEPS = [("plan", "Plan"), ("checks", "Checks"), ("build", "Build"), ("verify", "Verify"), ("review", "Review")]
 ROLE_STEP = {"intent": "plan", "verifier_author": "checks", "builder": "build", "verifier": "verify", "reviewer": "review",
@@ -170,9 +203,9 @@ def render_panel(st: LiveState, *, project: str, cost_turn: float, cost_project:
     width = (width or shutil.get_terminal_size((120, 40)).columns) - 1
     out = Text()
     if not st.running:
-        out.append("  ◆ ", style=ACCENT)
-        out.append(project, style="bold")
-        out.append(f"  ·  {ledger_summary}", style=MUTED)
+        out.append("  ")
+        out.append_text(chip(project))
+        out.append(f"  {ledger_summary}", style=MUTED)
         if checks_summary:
             out.append(f"  ·  {checks_summary}", style=OK if "✓" in checks_summary else WARN)
         if preview:
@@ -184,23 +217,23 @@ def render_panel(st: LiveState, *, project: str, cost_turn: float, cost_project:
     steps = STEPS if st.mode != "plan" else STEPS[:1]
     for i, (key, label) in enumerate(steps):
         if i:
-            out.append(" ─── ", style=FAINT)
+            out.append("  ›  ", style=BORDER)
         if key in st.failed_steps:
-            out.append(f"✗ {label}", style=f"bold {BAD}")
+            out.append_text(chip(f"✗ {label}", BAD))
         elif key == st.step:
-            out.append(f"{frame} {label}", style=f"bold {ACCENT}")
+            out.append_text(chip(f"{frame} {label}"))
         elif key in st.done_steps:
             out.append(f"✓ {label}", style=OK)
         else:
-            out.append(f"○ {label}", style=MUTED)
+            out.append(label, style=MUTED)
     if st.mode == "plan":
         out.append("   nothing is built until you approve", style=MUTED)
     tracker, out = out, Text()
     # 2. what's happening — the step's own clock once it has run a moment, else the turn's
-    out.append(f"  {frame} ", style=ACCENT)
+    out.append("  ┃ ", style=ACCENT)
     if st.who:
-        out.append(f"{st.who} ", style="bold")
-    out.append(st.activity or "starting", style="")
+        out.append(f"{st.who} ", style=f"bold {TEXT}")
+    out.append(st.activity or "starting", style=TEXT)
     if st.step_started and time.time() - st.step_started >= 2:
         out.append(f"  {_elapsed(st.step_started)}", style=MUTED)
     elif st.mode == "plan":                      # the build's metrics row already shows the total
@@ -275,7 +308,7 @@ class Story:
     def section(self, step: str) -> None:
         self.flush()
         self.c.print()
-        self.c.print(Rule(Text(f" {SECTION.get(step, step)} ", style=f"bold {ACCENT}"), style=FAINT, align="left"))
+        self.c.print(Rule(Text.assemble(("● ", ACCENT), (f"{SECTION.get(step, step)} ", f"bold {TEXT}")), style=FAINT, align="left"))
 
     def flush(self) -> None:
         if not self._batch:
@@ -289,7 +322,7 @@ class Story:
             parts.append(f"edited {len(edited)}")
         names = list(dict.fromkeys([*new, *edited]))
         shown = ", ".join(names[:4]) + (f" +{len(names) - 4} more" if len(names) > 4 else "")
-        line = Text("  ✎ ", style=ACCENT_SOFT)
+        line = Text("  ← ", style=ACCENT_SOFT)
         line.append(" · ".join(parts), style="bold")
         if self._typecheck_note:
             line.append(f"  {'✓' if 'clean' in self._typecheck_note else '!'} {self._typecheck_note}",
@@ -378,8 +411,7 @@ def welcome_card(project: str, *, preview: str | None, ledger_summary: str, resu
     else:
         body.append(Text("What do you want to build?", style="bold"))
         body.append(Text("e.g.  a reading list where I track books I want to read, am reading, or finished", style=MUTED))
-    return Panel(Group(*body), title=Text(" ◆ appbuilder ", style=f"bold {ACCENT}"), title_align="left",
-                 border_style=ACCENT, padding=(1, 2))
+    return block(Group(*body), title=Text("appbuilder"), border_style=ACCENT)
 
 
 def finish_card(*, ok: bool, preview: str | None, checks: tuple[int, int] | None, files: int, seconds: float,
@@ -400,4 +432,4 @@ def finish_card(*, ok: bool, preview: str | None, checks: tuple[int, int] | None
     nxt = ("ask for a change  ·  /checks evidence  ·  /decisions what changed  ·  /deploy go live" if ok
            else "type what to fix, or 'keep going'  ·  /checks evidence  ·  /intent the plan")
     body.append(Text(nxt, style=MUTED))
-    return Panel(Group(*body), border_style=OK if ok else WARN, padding=(1, 2))
+    return block(Group(*body), border_style=OK if ok else WARN)

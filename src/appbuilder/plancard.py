@@ -20,7 +20,7 @@ from .intent import Answer, Candidate, PlanCard, Review
 if TYPE_CHECKING:
     from .ui import Session
 
-ACCENT = "#8B5CF6"
+from .ui_live import ACCENT, block  # noqa: E402  (opencode palette)
 LETTERS = "abcd"
 REVIEW_HELP = ("[dim]approve · q2 b change choice 2 · x2 pick/unpick extra 2 · d1 design 1 · a3: <text> edit assumption 3 · -a3 reject it · "
                "+a3 restore it · -c2 drop core feature 2 · +s1 add stretch feature 1 · cancel[/]")
@@ -35,8 +35,8 @@ class TerminalAnswerer:
         for i, o in enumerate(c.options):
             rec = f"  [{ACCENT}]← recommended[/]" if i == c.recommended else ""
             lines.append(Text.from_markup(f"  [{ACCENT}]{LETTERS[i]}[/]  {E(o.label)}{rec}"))
-        tag = "[red]irreversible[/]" if c.reversibility == "irreversible" else "[dim]reversible[/]"
-        self.s.console.print(Panel(Group(*lines), title=f"{c.id} · {tag} · round {round_no}", title_align="left", border_style=ACCENT))
+        tag = "[#e06c75]irreversible[/]" if c.reversibility == "irreversible" else "[dim]reversible[/]"
+        self.s.console.print(block(Group(*lines), title=f"{c.id} · {tag} · round {round_no}", title_align="left", border_style=ACCENT))
         raw = (await self.s.ask(f"{LETTERS[:len(c.options)]}, your own answer, or Enter for the recommended")).strip()
         if not raw:
             return Answer(c, option=c.recommended, you_decide=True)
@@ -73,22 +73,22 @@ class TerminalAnswerer:
             for i, a in enumerate(assumptions, 1):
                 text = review.edited_assumptions.get(i - 1, a.statement)
                 style = "strike dim" if (i - 1) in review.rejected_assumptions else ""
-                t.add_row(f"[{ACCENT}]a{i}[/]", Text.from_markup(f"{E(a.title)} [dim]— {E(text)}[/]" + ("  [red](rejected)[/]" if style else ""), style=style))
+                t.add_row(f"[{ACCENT}]a{i}[/]", Text.from_markup(f"{E(a.title)} [dim]— {E(text)}[/]" + ("  [#e06c75](rejected)[/]" if style else ""), style=style))
             parts += [Text.from_markup("\n[bold]Assumptions[/] [dim](edit or reject any)[/]"), t]
         extras = card.extras()
         if extras:
             t = Table(show_header=False, box=None, padding=(0, 1))
             for i, x in enumerate(extras, 1):
-                mark = "[green]✓[/]" if (i - 1) in review.extras else "○"
+                mark = "[#7fd88f]✓[/]" if (i - 1) in review.extras else "○"
                 t.add_row(f"[{ACCENT}]x{i}[/]", f"{mark} {E(x.title)} [dim]— {E(x.why)}[/]")
             parts += [Text.from_markup("\n[bold]Optional extras[/] [dim](none selected; nothing extra is built unless you pick it)[/]"), t]
         if d.reference:
             t = Table(show_header=False, box=None, padding=(0, 1))
             for i, f in enumerate(d.reference.core, 1):
-                mark = "○" if (i - 1) in review.reference_core_dropped else "[green]✓[/]"
+                mark = "○" if (i - 1) in review.reference_core_dropped else "[#7fd88f]✓[/]"
                 t.add_row(f"[{ACCENT}]c{i}[/]", f"{mark} {E(f)}")
             for i, f in enumerate(d.reference.stretch, 1):
-                mark = "[green]✓[/]" if (i - 1) in review.reference_stretch_added else "○"
+                mark = "[#7fd88f]✓[/]" if (i - 1) in review.reference_stretch_added else "○"
                 t.add_row(f"[{ACCENT}]s{i}[/]", f"{mark} [dim]{E(f)}[/]")
             parts += [Text.from_markup(f"\n[bold]Like {E(d.reference.reference)}[/] [dim](core ticked, stretch not)[/]"), t]
         if d.design_directions:
@@ -103,7 +103,7 @@ class TerminalAnswerer:
                                           "\n".join(f"  • {E(k.feature)}: no {E(k.env_var)} ({E(k.provider)})" for k in missing)))
         routes = E(", ".join(r.path for r in d.contract.routes))
         parts.append(Text.from_markup(f"\n[bold]Pages[/] [dim]{routes}[/]"))
-        return Panel(Group(*parts), title="plan · nothing is built until you approve", title_align="left", border_style=ACCENT)
+        return block(Group(*parts), title="plan · nothing is built until you approve", title_align="left", border_style=ACCENT)
 
     async def review(self, card: PlanCard) -> Review:
         review = Review(approved=False)

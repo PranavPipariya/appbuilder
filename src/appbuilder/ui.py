@@ -52,7 +52,7 @@ from .verifier import (
 from .workspace import Project
 from .ui_live import LiveState, Story, finish_card, render_panel, to_ansi, welcome_card
 
-ACCENT = "#8B5CF6"
+from .ui_live import ACCENT, block  # noqa: E402  (opencode palette)
 THREAD = {"configurable": {"thread_id": "main"}, "recursion_limit": 500}
 LATER = {
 
@@ -81,7 +81,7 @@ def make_console() -> Console:
 
 
 async def screen_profile(ps: PromptSession, console: Console) -> Profile:
-    console.print(Panel.fit(
+    console.print(block(
         "[bold]How do you want to work?[/]\n\n"
         f"  [{ACCENT}]1[/] Developer — show me technical decisions (schema, auth, libraries) and ask technical questions\n"
         f"  [{ACCENT}]2[/] Product builder — keep it in product terms; pick sensible technical defaults and tell me in one line\n\n"
@@ -108,7 +108,7 @@ class Session:
         self.supervisor = Supervisor(
             self.stack,
             self.tracer,
-            notify=lambda msg: self.console.print(f"[yellow]↻ {REDACTOR.text(msg)}[/]"),
+            notify=lambda msg: self.console.print(f"[#f5a742]↻ {REDACTOR.text(msg)}[/]"),
         )
         self.steering = SteeringQueue()
         self.budget = BudgetGuard(self.tracer, lambda: self.settings.budget_cap_usd)
@@ -246,9 +246,9 @@ class Session:
                 if boot.ok:
                     pass  # the welcome card shows the preview
                 else:
-                    self.console.print(f"[yellow]⚠[/] stack healthy, but preview withheld:\n{boot.summary()}")
+                    self.console.print(f"[#f5a742]⚠[/] stack healthy, but preview withheld:\n{boot.summary()}")
             except StackError as e:
-                self.console.print(f"[red]✗ stack failed to start[/]\n{E(REDACTOR.text(str(e))[-1500:])}")
+                self.console.print(f"[#e06c75]✗ stack failed to start[/]\n{E(REDACTOR.text(str(e))[-1500:])}")
         try:
             async with AsyncSqliteSaver.from_conn_string(str(self.project.checkpoint_db)) as cp:
                 runner = VerificationRunner(self.stack, self.ledger, workers=self.settings.playwright_workers,
@@ -278,13 +278,13 @@ class Session:
         msgs = state.values.get("messages", []) if state and state.values else []
         last = next((m for m in reversed(msgs) if isinstance(m, AIMessage) and isinstance(m.content, str) and m.content.strip()), None)
         if last:
-            self.console.print(Panel(Markdown(last.content[:1500]), title="resumed · last reply", border_style="dim"))
+            self.console.print(block(Markdown(last.content[:1500]), title="resumed · last reply", border_style="dim"))
         if self.ledger.entries:
             self.console.print(Text.from_markup(f"[dim]ledger: {self.ledger.summary()}[/]"))
         if self.latest_verdict is not None:
             self.console.print(render_results_table(self.latest_verdict, ledger=self.ledger))
         if state and state.interrupts:
-            self.console.print("[yellow]A run was paused waiting for you; send any message to continue it.[/]")
+            self.console.print("[#f5a742]A run was paused waiting for you; send any message to continue it.[/]")
 
     async def _loop(self) -> None:
         while True:
@@ -324,11 +324,11 @@ class Session:
                               say=lambda m: self.console.print(Text(REDACTOR.text(m))))
             out = await flow.run()
             style = "green" if out.ok else "yellow"
-            self.console.print(Panel(E(out.message), title=f"deploy · {out.stage}", title_align="left", border_style=style))
+            self.console.print(block(E(out.message), title=f"deploy · {out.stage}", title_align="left", border_style=style))
         except asyncio.CancelledError:
-            self.console.print("[yellow]■ deploy interrupted; the journal makes a re-run safe (nothing runs twice)[/]")
+            self.console.print("[#f5a742]■ deploy interrupted; the journal makes a re-run safe (nothing runs twice)[/]")
         except Exception as e:
-            self.console.print(f"[red]✗ deploy failed: {type(e).__name__}: {E(REDACTOR.text(str(e))[:400])}[/]")
+            self.console.print(f"[#e06c75]✗ deploy failed: {type(e).__name__}: {E(REDACTOR.text(str(e))[:400])}[/]")
         finally:
             self.phase, self.activity = "build", "idle"
             self.tracer.phase = "build"
@@ -344,9 +344,9 @@ class Session:
                 head = f"explorer · {len(ex.probes)} probes · {len(ex.findings)} reproduced finding(s)" + (f" · {flaky} flaky, dropped" if flaky else "")
                 t = Table(show_header=False, box=None, padding=(0, 1))
                 for f in ex.findings:
-                    tag = {"bug": "[red]bug[/]", "drift": "[yellow]drift[/]", "unclear": "[dim]unclear[/]"}[f.kind]
+                    tag = {"bug": "[#e06c75]bug[/]", "drift": "[#f5a742]drift[/]", "unclear": "[dim]unclear[/]"}[f.kind]
                     t.add_row(tag, f"{E(f.title)} [dim]— expected {E(f.expected)}; saw {E(f.observed)}[/]")
-                self.console.print(Panel(t if t.row_count else "[dim]Nothing reproducible found.[/]", title=head, title_align="left", border_style=ACCENT))
+                self.console.print(block(t if t.row_count else "[dim]Nothing reproducible found.[/]", title=head, title_align="left", border_style=ACCENT))
                 if ex.regression_specs:
                     self.console.print(Text.from_markup(f"[dim]  {len(ex.regression_specs)} reproduced bug(s) added to the regression suite; the next build turn must fix them[/]"))
                 if ex.proposed_ids:
@@ -356,10 +356,10 @@ class Session:
                 j = await judge_screens(self.project, self.stack, self.ledger, settings=self.settings, tracer=self.tracer)
                 warns = j.warnings()
                 body = "\n".join(f"⚠ {E(w)}" for w in warns[:8]) or "[dim]No layout warnings.[/]"
-                self.console.print(Panel(body, title=f"visual (advisory, uncalibrated) · {len(j.results)} screenshots · {len(warns)} warning(s)",
+                self.console.print(block(body, title=f"visual (advisory, uncalibrated) · {len(j.results)} screenshots · {len(warns)} warning(s)",
                                          title_align="left", border_style="dim"))
         except asyncio.CancelledError:
-            self.console.print("[yellow]■ interrupted[/]")
+            self.console.print("[#f5a742]■ interrupted[/]")
         except Exception as e:
             self.console.print(f"[dim]post-verification pass failed: {type(e).__name__}: {E(str(e)[:200])}[/]")
         finally:
@@ -423,7 +423,7 @@ class Session:
                                "approved": len(made.get("approved", [])), "rejected": len(made.get("rejected", [])),
                                "deferred": len(made.get("deferred", []))})
             self.console.print(Text.from_markup(
-                f"[green]✓ plan approved[/] · ledger {self.ledger.summary()} · contract frozen at checks time"))
+                f"[#7fd88f]✓ plan approved[/] · ledger {self.ledger.summary()} · contract frozen at checks time"))
             new_kits = await asyncio.to_thread(enable_kits, self.project, self.ledger, third_party=bool(card.draft.required_keys))
             if new_kits:
                 self.console.print(Text.from_markup(f"[dim]  kits on: {', '.join(new_kits)} (guides added to project memory)[/]"))
@@ -431,9 +431,9 @@ class Session:
                     await asyncio.to_thread(self.stack.up, lambda m: None)
             approved = True
         except asyncio.CancelledError:
-            self.console.print("[yellow]■ planning interrupted; nothing was recorded[/]")
+            self.console.print("[#f5a742]■ planning interrupted; nothing was recorded[/]")
         except Exception as e:
-            self.console.print(f"[red]✗ planning failed: {type(e).__name__}: {E(REDACTOR.text(str(e))[:500])}[/]")
+            self.console.print(f"[#e06c75]✗ planning failed: {type(e).__name__}: {E(REDACTOR.text(str(e))[:500])}[/]")
             self.tracer.write({"type": "turn_error", "role": "intent", "error": f"{type(e).__name__}: {e}"})
         finally:
             self.live.running = False
@@ -490,7 +490,7 @@ class Session:
             try:
                 text, to_plan = await self._scope_edit(text)
             except asyncio.CancelledError:
-                self.console.print("[yellow]■ interrupted[/]")
+                self.console.print("[#f5a742]■ interrupted[/]")
                 return
             except Exception as e:
                 to_plan = False
@@ -517,15 +517,15 @@ class Session:
                     break
                 payload = await self._handle_interrupts(state.interrupts)
         except asyncio.CancelledError:
-            self.console.print("[yellow]■ interrupted[/]")
+            self.console.print("[#f5a742]■ interrupted[/]")
             self.tracer.write({"type": "cancel", "role": "user"})
             dirty = await asyncio.to_thread(self.project.dirty_files)
             if dirty:
                 self.console.print(f"[dim]uncommitted changes kept in app/: {', '.join(dirty[:8])}{' …' if len(dirty) > 8 else ''}[/]")
         except BudgetExceeded as e:
-            self.console.print(f"[yellow]■ {e}[/] Raise it with [bold]/settings cap <dollars>[/].")
+            self.console.print(f"[#f5a742]■ {e}[/] Raise it with [bold]/settings cap <dollars>[/].")
         except Exception as e:  # never lose the session to one failed turn
-            self.console.print(f"[red]✗ {type(e).__name__}: {E(REDACTOR.text(str(e))[:600])}[/]")
+            self.console.print(f"[#e06c75]✗ {type(e).__name__}: {E(REDACTOR.text(str(e))[:600])}[/]")
             self.tracer.write({"type": "turn_error", "role": "orchestrator", "error": f"{type(e).__name__}: {e}"})
         finally:
             if completed:
@@ -565,7 +565,7 @@ class Session:
                                                failures=failures if v.overall != "pass" else None))
             if self.done_gate is not None and self.done_gate.blocked_exhausted and self.done_gate.last_result:
                 self.console.print(
-                    "[yellow]⚠ DoneGate stopped after repeated unmet verification conditions:[/]\n"
+                    "[#f5a742]⚠ DoneGate stopped after repeated unmet verification conditions:[/]\n"
                     + "\n".join(f"  • {f}" for f in self.done_gate.last_result.failures)
                 )
             self.console.print(Text.from_markup(f"[dim]  ${spent:.4f} this turn · {time.time() - self.run_started:.0f}s[/]"))
@@ -651,7 +651,7 @@ class Session:
                     lines.append(f"The spec says ({value.get('ledger_id')}): {E(str(value['statement']))}")
                 if value.get("symptom"):
                     lines.append(f"What keeps happening: {E(str(value['symptom']))}")
-                self.console.print(Panel("\n".join(lines), title=f"needs your call · {value.get('reason')}", title_align="left", border_style="yellow"))
+                self.console.print(block("\n".join(lines), title=f"needs your call · {value.get('reason')}", title_align="left", border_style="yellow"))
                 ans = (await self.ask("c: <the requirement as it should be> · d to defer it · k to keep trying")).strip()
                 if ans.lower().startswith("c:") and len(ans) > 3:
                     resume[intr.id] = {"action": "change", "statement": ans[2:].strip()}
@@ -693,18 +693,18 @@ class Session:
             status = await asyncio.to_thread(self.stack.status)
             head = await asyncio.to_thread(self.project.head)
             dirty = await asyncio.to_thread(self.project.dirty_files)
-            dirty_note = f" · [yellow]{len(dirty)} dirty[/]" if dirty else ""
+            dirty_note = f" · [#f5a742]{len(dirty)} dirty[/]" if dirty else ""
             self.console.print(
                 f"project [bold]{self.project.slug}[/] · turn {self.project.meta.get('turn', 0)} · "
                 f"ledger {self.ledger.summary()} · app/ at {head[:8]}{dirty_note} · "
-                + " · ".join(f"{k} {'[green]' if v in ('healthy', 'running') else '[red]'}{v}[/]" for k, v in status.items())
+                + " · ".join(f"{k} {'[#7fd88f]' if v in ('healthy', 'running') else '[#e06c75]'}{v}[/]" for k, v in status.items())
             )
         elif cmd == "/preview":
             boot = await self.supervisor.gate()
             if boot.ok:
-                self.console.print(f"[green]✓[/] {boot.summary()}\npreview: [bold]http://localhost:{self.project.meta['port']}[/]")
+                self.console.print(f"[#7fd88f]✓[/] {boot.summary()}\npreview: [bold]http://localhost:{self.project.meta['port']}[/]")
             else:
-                self.console.print(f"[yellow]No preview — {boot.summary()}[/]")
+                self.console.print(f"[#f5a742]No preview — {boot.summary()}[/]")
         elif cmd == "/plan":
             if args:
                 if self.task and not self.task.done():
@@ -717,7 +717,7 @@ class Session:
                     self.console.print("[dim]No approved plan yet. Describe what you want to build, or use /plan <request>.[/]")
                 else:
                     c = json.loads(cpath.read_text())
-                    self.console.print(Panel(
+                    self.console.print(block(
                         f"[bold]{c.get('goal', '')}[/]\npages: {', '.join(r['path'] for r in c.get('routes', []))}\n"
                         f"ledger: {self.ledger.summary()} (use /intent for every entry)", title="approved plan", border_style=ACCENT))
         elif cmd == "/deploy":
@@ -743,7 +743,7 @@ class Session:
             else:
                 self.console.print(await asyncio.to_thread(revert_change, self.project, data, int(args[0])))
         elif cmd == "/intent":
-            self.console.print(Panel(self.ledger.render(include_rejected=True), title=f"intent ledger · {self.ledger.summary()}", border_style=ACCENT))
+            self.console.print(block(self.ledger.render(include_rejected=True), title=f"intent ledger · {self.ledger.summary()}", border_style=ACCENT))
         elif cmd == "/checks":
             verdict = self.latest_verdict or load_latest_verdict(self.project.harness)
             if verdict is None:
@@ -755,9 +755,9 @@ class Session:
             try:
                 reverted_sha, subject, new_head = await asyncio.to_thread(self.project.undo_last_turn)
                 self.supervisor.last_boot = None
-                self.console.print(f"[green]✓[/] reverted {reverted_sha[:8]} ({subject}) → now at {new_head[:8]}")
+                self.console.print(f"[#7fd88f]✓[/] reverted {reverted_sha[:8]} ({subject}) → now at {new_head[:8]}")
             except RuntimeError as e:
-                self.console.print(f"[yellow]{e}[/]")
+                self.console.print(f"[#f5a742]{e}[/]")
         elif cmd == "/cost":
             self._print_cost()
         elif cmd == "/profile":

@@ -1060,11 +1060,11 @@ def render_results_table(
 
     for c in verdict.checks:
         if c.status == "pass":
-            mark = "[green]✓[/]"
+            mark = "[#7fd88f]✓[/]"
         elif c.status == "skipped":
-            mark = "[yellow]–[/]"
+            mark = "[#f5a742]–[/]"
         else:
-            mark = "[red]✗[/]"
+            mark = "[#e06c75]✗[/]"
 
         desc = c.title
         if not desc and ledger and c.ledger_id and c.ledger_id in ledger.entries:
@@ -1083,12 +1083,12 @@ def render_results_table(
 
     for mid in verdict.missing_ledger_checks:
         title = ledger.entries[mid].title if (ledger and mid in ledger.entries) else "missing check"
-        t.add_row("[red]✗[/]", rich_escape(mid), rich_escape(title[:48]), "no passing visible check")
+        t.add_row("[#e06c75]✗[/]", rich_escape(mid), rich_escape(title[:48]), "no passing visible check")
 
     for sf in verdict.stub_findings[:5]:
-        t.add_row("[red]✗[/]", "stub", rich_escape(REDACTOR.text(sf)[:96]), "")
+        t.add_row("[#e06c75]✗[/]", "stub", rich_escape(REDACTOR.text(sf)[:96]), "")
     if len(verdict.stub_findings) > 5:
-        t.add_row("[red]✗[/]", "stub", f"… {len(verdict.stub_findings) - 5} more stub findings", "")
+        t.add_row("[#e06c75]✗[/]", "stub", f"… {len(verdict.stub_findings) - 5} more stub findings", "")
 
     for name, ok in (
         ("hashes", verdict.hashes_ok),
@@ -1096,6 +1096,6 @@ def render_results_table(
         ("boot", verdict.boot_ok),
     ):
         if not ok:
-            t.add_row("[red]✗[/]", name, f"{name} layer failed", rich_escape(verdict.summary[:72]))
+            t.add_row("[#e06c75]✗[/]", name, f"{name} layer failed", rich_escape(verdict.summary[:72]))
 
     return Group(header, t)

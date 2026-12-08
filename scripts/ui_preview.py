@@ -80,12 +80,12 @@ def plan_card(c):
     line = Text("  "); line.append("4 decisions found", style="bold")
     line.append("  ·  1 needs your answer  ·  1 choice I made  ·  2 assumptions  ·  2 optional extras", style="dim")
     c.print(line); c.print()
-    from rich.panel import Panel
+    from appbuilder.ui_live import block as Panel
     from rich.console import Group
     c.print(Panel(Group(Text("Is your reading list private, or can others see it?", style="bold"),
                         Text.from_markup(f"  [{ACCENT}]a[/]  Private — only you see your books  [{ACCENT}]← recommended[/]"),
                         Text.from_markup(f"  [{ACCENT}]b[/]  Shareable — a public link shows your list read-only")),
-                  title="Q1 · [red]irreversible[/] · round 1", title_align="left", border_style=ACCENT))
+                  title="Q1 · [#e06c75]irreversible[/] · round 1", title_align="left", border_style=ACCENT))
     c.print(Text.from_markup(f"[bold {ACCENT}]?[/] a, b, your own answer, or Enter for the recommended"))
     prompt(c, ""); c.print()
     c.print(ta.render(PlanCard(result=res, answers=[]), Review(approved=False, extras={0})))
