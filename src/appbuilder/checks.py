@@ -1299,6 +1299,7 @@ class VerificationRunner:
             url_secret_leaks = [REDACTOR.text(x) for x in probe.get("url_secret_leaks") or []]
             potemkin_findings = [REDACTOR.text(x) for x in probe.get("potemkin_findings") or []]
 
+        open_api: list[str] = []
         if boot.healthy:
             self.progress("open-api", "run")
             open_api, open_api_notes = self._run_open_api_sweep()
@@ -1322,7 +1323,12 @@ class VerificationRunner:
         # 4a. Spec-only tester writes checks for requirements that have none (clean env only). It freezes
         # new checks into the manifest, so verify hashes again afterwards (the first run has no manifest
         # until the tester writes one).
-        if self._run_tester(run_id):
+        # Fail fast: while a quick layer fails, the builder hears about it now instead of after a tester round
+        # (minutes). The tester runs once the quick layers are clean.
+        quick_fail = (not static_ok) or (not boot_ok) or bool(open_api)
+        if quick_fail and self._uncovered():
+            self.progress("tester", "skip", "after the quick checks pass")
+        elif self._run_tester(run_id):
             hres = verify_hashes(self.project.harness)
 
         # 4. End-to-end + Data round-trip + Negative + Full Regression Playwright suite

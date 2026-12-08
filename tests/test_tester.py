@@ -196,3 +196,16 @@ def test_a_failing_check_that_is_the_checks_fault_is_not_frozen(tmp_path):
                           reviewer=lambda req, probe, snap: FailureReview(fault="check", reason="looked for a 'Books' heading the page calls 'Library'"))
     assert out.frozen == [] and add in out.rejected and add in out.unreported   # written again next run, never locked in
     assert extract_all_spec_check_ids(p.harness / "acceptance") == {}
+
+
+def test_tester_stops_at_its_time_limit_and_keeps_nothing_half_done(tmp_path):
+    p, led, (add, *_rest) = _setup(tmp_path)
+    calls = []
+    model = ScriptedModel(script=[
+        ai("", call("explore", steps="await page.goto('/')")),
+        ai("", call("try_check", requirement_id=add, expectation="listed after reload", body="// ok")),
+        ai("", call("TesterReport", results=[])),
+    ])
+    out = run_spec_tester(SimpleNamespace(project=p), led, [led.entries[add]], env={"APP_URL": BASE_URL}, settings=Settings(),
+                          tracer=Tracer(harness_dir=p.harness), model=model, runner=_fake_runner(calls), time_limit_s=0)
+    assert calls == [] and out.frozen == [] and out.unreported == [add]   # nothing ran after time's up; retried next run

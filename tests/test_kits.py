@@ -17,6 +17,7 @@ def test_detects_only_what_the_ledger_names(tmp_path):
         ("Sign up", "Given a visitor, when they sign up with email and password, then they land on /habits"),
         ("Streak", "Given a 3-day streak, when a local day passes with no check-in, then it resets to 0"),
         ("Private", "Users only see their own data"),
+        ("Tick off daily", "I tick my habits off each day and see which days were done every day"),   # F52: not a job
     ])
     assert detect(led) == set()
     led2 = _led(tmp_path / "b", [

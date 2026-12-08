@@ -17,7 +17,11 @@ from .workspace import Project
 KIT_RULES: dict[str, re.Pattern] = {
     "uploads": re.compile(r"\b(upload\w*|attach(ment)?s?|photo\w*|avatar\w*|image file|files?\b.*\b(store|share|attach))", re.I),
     "email": re.compile(r"\b(e-?mail(s|ed|ing)?\b.*\b(send|sent|invite|digest|notif|confirm|reset|verify)|(send|sent|invite|digest|notif\w*|confirm\w*|reset)\b.*\be-?mail)", re.I),
-    "jobs": re.compile(r"\b(background|scheduled?|cron|daily at|every (day|week|monday|morning)|weekly|reminder\w*|digest\w*|queue\w*|retry|retries)\b", re.I),
+    # Background work, not everyday wording: "tick habits off every day" is not a scheduled job (F52).
+    "jobs": re.compile(r"\b(background (job|task|process|work)\w*|cron|scheduled? (job|task|email|report|send)\w*|queue\w*|retr(y|ies)|"
+                       r"(send|run|generate|process|sync|clean|email|notify)\w*\b[^.]{0,40}\b(daily|weekly|nightly|hourly|every (day|week|hour|morning|night|monday))|"
+                       r"(daily|weekly|nightly|monthly) (reminder|digest|summary|report|email)\w*|reminder (email|notification|message)s?|"
+                       r"(sent|send|runs?|goes out) (at|every) \d{1,2} ?(am|pm)|every (monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b[^.]{0,40}\b(gets?|sends?|receives?|digest|email))\b", re.I),
     "realtime": re.compile(r"\b(real-?time|live update\w*|instantly|without (a )?refresh\w*|see (each other|changes) (live|immediately)|presence)\b", re.I),
     "payments": re.compile(r"\b(pay(ment|s|ing)?|checkout|subscription\w*|stripe|purchase\w*|billing|charge\w*|premium)\b", re.I),
 }

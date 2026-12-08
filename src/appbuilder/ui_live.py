@@ -380,7 +380,9 @@ class Story:
                     line = Text("  ↻ ", style=WARN)
                     line.append(humanize(role, "execute", {"command": cmd}))
                     found = re.search(r"\d+ (?:type|lint) error\(s\)", head)
-                    first = found.group(0) if found else next((l for l in head.splitlines() if l.strip() and not l.startswith(("[", "$", "exit"))), "failed")
+                    lines = [l.strip() for l in head.splitlines() if l.strip() and not l.startswith(("[", "$", "exit"))]
+                    errorish = next((l for l in lines if re.search(r"(?i)\b(error|failed|cannot|not found|unexpected|missing|denied)\b|✗|⨯", l)), "")
+                    first = found.group(0) if found else (errorish or "failed")
                     line.append(f"  {first[:70]} · fixing", style=MUTED)
                 self.c.print(line, no_wrap=True, overflow="ellipsis")
             elif self.verbose():
@@ -405,6 +407,11 @@ class Story:
                                           "e2e": "running the browser checks", "hidden": "running the hidden variants",
                                           "stubs": "scanning for stubs and fake data"}.get(layer, layer)
         st.verify_layers = [x for x in st.verify_layers if x[0] != layer] + [(layer, status)]
+        if status == "skip":
+            line = Text("  ◌ ", style=MUTED)
+            line.append({"tester": "spec checks"}.get(layer, layer) + f"  {note}", style=MUTED)
+            self.c.print(line, no_wrap=True, overflow="ellipsis")
+            return
         if status in ("ok", "fail"):
             line = Text(f"  {'✓' if status == 'ok' else '✗'} ", style=OK if status == "ok" else BAD)
             line.append({"e2e": "browser checks", "hidden": "hidden variants", "stubs": "stub scan", "boot": "every page loads",

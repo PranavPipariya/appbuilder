@@ -259,7 +259,7 @@ def split_groups(items: list, size: int = 5, max_groups: int = 4) -> list[list]:
 
 def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, env: dict[str, str], settings: Settings,
                     tracer: Tracer, model: BaseChatModel | None = None, runner=run_browser, group_size: int = 5,
-                    max_groups: int = 4, reviewer=None) -> TesterOutcome:
+                    max_groups: int = 4, reviewer=None, time_limit_s: float = 240) -> TesterOutcome:
     """Check `requirements` against the running test environment and freeze what reproduced. Large plans are
     split into groups tested by parallel tester agents that share one browser pool and one freeze step."""
     project = stack.project
@@ -271,6 +271,10 @@ def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, 
     probes: dict[str, Probe] = {}
     probes_lock = threading.Lock()
     rejected: dict[str, str] = {}     # requirement → why its failing check was judged the check's fault
+    import time as _time
+    deadline = _time.monotonic() + time_limit_s   # a user once watched the tester think for 10+ minutes
+    time_up = lambda: _time.monotonic() > deadline
+    TIME_UP = "Time's up: return your TesterReport now with the checks you have (unfinished requirements are retried next run)."
     browsers = threading.Semaphore(3)   # runner has 1 GB: three Chromiums at a time, shared by every group
 
     def run_once(body: str) -> dict:
@@ -279,13 +283,21 @@ def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, 
 
     def look(route: str, signed_in: bool = True) -> str:
         """Visible elements of a page: [tag, role, type-or-href, label/text, test id]."""
+        if time_up():
+            return TIME_UP
         with browsers:
             out = runner(stack, LOOK_JS % {"route": json.dumps(route), "signed_in": "true" if signed_in else "false"},
                          env=env, helpers=PROBE_PRELUDE + HELPERS_JS, timeout=120)
         return json.dumps(out)[:7000]
 
+    looks = itertools.count(1)
+
     def explore(steps: str) -> str:
-        """Run steps once and return what each watched page shows afterwards (URL, text, elements). Free; never frozen."""
+        """Run steps once and return what each watched page shows afterwards (URL, text, elements). Never frozen."""
+        if time_up():
+            return TIME_UP
+        if next(looks) > 2 * len(requirements) + 4:
+            return "Look budget used up: write your checks now with what you've learned."
         with browsers:
             out = runner(stack, EXPLORE_JS % {"body": steps}, env=env, helpers=PROBE_PRELUDE + HELPERS_JS, timeout=150)
         tracer.write({"type": "tester_explore", "role": "tester", "error": str(out.get("__error", ""))[:200]})
@@ -300,6 +312,8 @@ def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, 
             """Run a check twice (and its variant twice). Returns its id and whether it passed, failed or was flaky."""
             if requirement_id not in wanted:
                 return f"{requirement_id} is not one of the requirements you were given."
+            if time_up():
+                return TIME_UP
             with lock:
                 n = next(ids)
             if n > budget:
@@ -346,7 +360,9 @@ def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, 
 
         def judge(r: RequirementResult) -> tuple[RequirementResult, FailureReview]:
             pr = probes[r.probe_id]
-            snap = explore(f"try {{\n{pr.body}\n}} catch (e) {{ watch('failed_with: ' + String(e && e.message || e).slice(0, 300), page); }}")
+            with browsers:
+                snap = json.dumps(runner(stack, EXPLORE_JS % {"body": f"try {{\n{pr.body}\n}} catch (e) {{ watch('failed_with: ' + String(e && e.message || e).slice(0, 300), page); }}"},
+                                         env=env, helpers=PROBE_PRELUDE + HELPERS_JS, timeout=150))[:9000]
             return r, review(by_id[r.requirement_id], pr, snap)
 
         with cf.ThreadPoolExecutor(max_workers=min(4, len(failing))) as pool:
