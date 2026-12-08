@@ -909,6 +909,11 @@ def _make_verifier_backend(project: Project) -> CompositeBackend:
     )
 
 
+def nothing_built(project: Project) -> bool:
+    """First turn and no change to the template yet."""
+    return int(project.meta.get("turn", 0) or 0) == 0 and not project.dirty_files()
+
+
 def build_verifier_subagents(
     project: Project,
     stack: Stack,
@@ -1025,6 +1030,12 @@ def build_verifier_subagents(
     @tool
     async def run_verification() -> str:
         """Run the full deterministic verification pipeline (hashes, static, boot/runtime, Playwright suite, stub/Potemkin scan) and return a shaped RunReport."""
+        if isinstance(v_runner, VerificationRunner) and nothing_built(project):
+            # Verifying the bare template wastes a full run and has the tester guess names for a UI that
+            # doesn't exist yet (it did: 20 checks frozen against the template, ~6 min of Opus).
+            tracer.write({"type": "verify_refused", "role": "verifier", "reason": "nothing built yet"})
+            return ("NOT RUN: nothing has been built yet; the app is still the starter template. Return this to the "
+                    "orchestrator: call `builder` first, then verify.")
         report = await asyncio.to_thread(v_runner.run, tracer.run_id)
         return report.format_for_agent()
 

@@ -51,3 +51,12 @@ def test_boost_switches_model_only_after_repeated_failures_and_resets_per_turn()
     boost.reset(); assert run() == "cheap"
     boost.activate("the builder got stuck: x"); assert run() == "STRONG"
     assert ModelBoost(None).activate("x") is None                # no strong model configured: stays cheap
+
+
+def test_verification_refuses_to_run_on_the_bare_template(tmp_path):
+    from appbuilder.verifier import nothing_built
+    from appbuilder.workspace import Project
+    p = Project.create("fresh", root=tmp_path)
+    assert nothing_built(p)                                   # turn 0, template untouched
+    (p.app / "src" / "app" / "page.tsx").write_text("export default function P() { return <h1>Rooms</h1> }\n")
+    assert not nothing_built(p)                               # the builder changed something

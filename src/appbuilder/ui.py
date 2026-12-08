@@ -426,8 +426,12 @@ class Session:
                 self.console.print(Text.from_markup("  [dim]Nothing irreversible is unclear, so no questions — review the plan below.[/]"))
             self.activity = "waiting for you"
             async def checker(card):
-                lv.who, lv.activity, lv.detail = "Checker", "is reading the whole plan for contradictions", ""
-                return await check_consistency(card, settings=self.settings, tracer=self.tracer)
+                lv = self.live
+                lv.running, lv.who, lv.activity, lv.detail = True, "Checker", "is reading the whole plan for contradictions", ""
+                try:
+                    return await check_consistency(card, settings=self.settings, tracer=self.tracer)
+                finally:
+                    lv.running = False
             card, review = await run_plan(result, TerminalAnswerer(self), checker=checker)
             if not review.approved:
                 self.console.print("[dim]Plan discarded; nothing was built or recorded.[/]")
