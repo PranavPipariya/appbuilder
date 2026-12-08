@@ -341,12 +341,15 @@ class Session:
         approved = False
         try:
             self.console.print(Text.from_markup(f"[{ACCENT}]◆ plan mode[/] [dim]— nothing is built until you approve[/]"))
+            self.console.print(Text.from_markup("[dim]  working out what you mean: requirements, open decisions, a behavior test on each "
+                                                "(usually 30–90 seconds)…[/]"))
             result = await draft_intent(request, settings=self.settings, tracer=self.tracer, profile=self.profile,
                                         ledger=self.ledger, history=self._history[-6:])
             asked = sum(len(r) for r in result.rounds)
             self.console.print(Text.from_markup(
-                f"[dim]{len(result.draft.candidates)} open decisions → behavior test: {asked} worth asking, "
-                f"{len(result.folded)} recorded as assumptions, {len(result.out_of_scope)} offered as optional extras[/]"))
+                f"[dim]{len(result.draft.candidates)} open decisions → behavior test: {asked} need your answer (irreversible), "
+                f"{len(result.choices)} reversible choices made for you, {len(result.folded)} recorded as assumptions, "
+                f"{len(result.out_of_scope)} offered as optional extras[/]"))
             self.activity = "waiting for you"
             card, review = await run_plan(result, TerminalAnswerer(self))
             if not review.approved:

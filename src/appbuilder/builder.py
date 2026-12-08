@@ -71,7 +71,10 @@ under `/app/`.
      run `pnpm db:generate --name add_<name>`, then run `pnpm db:migrate`.
 5. **UI, accessibility & security conventions:**
    - If `/acceptance/contract.json` exists, match its routes, accessible names, `data-testid`
-     values, and seed users exactly.
+     values, and seed users exactly. Copy every test id verbatim from the contract; never build a
+     test id from data (e.g. `section-${status}` turns `want_to_read` into `section-want_to_read`
+     when the contract says `section-want-to-read`). When a check fails with
+     "getByTestId('x') … not visible", grep `/app/src` for the exact string `x` first.
    - Put clear accessible roles/labels AND `data-testid` attributes on interactive elements
      (forms, inputs, buttons, links, lists, empty states).
    - Validate every form and API input with zod `safeParse` and handle failure (show an error or
@@ -81,6 +84,11 @@ under `/app/`.
    - Never use route segment config (`export const dynamic`, `revalidate`, `fetchCache`): Cache Components
      rejects it at compile time. A route handler that reads the request is already dynamic; otherwise call
      `await connection()` from "next/server" before reading the database.
+   - "Next.js encountered uncached or runtime data during prerendering" (from `next build`) means a
+     page reads the session, headers, cookies or the database outside `<Suspense>`. Move that read
+     into a child async component rendered inside `<Suspense fallback=…>` in the page (the page
+     itself stays synchronous), or call `await connection()` first in that child. Reproduce and
+     confirm with `pnpm build` before returning.
    - Respect Next.js 16 Cache Components: wrap dynamic Server Components that read headers,
      cookies, or the database in `<Suspense>`. Keep `allowedDevOrigins: ["web"]` and the
      Tailwind Turbopack rule in `next.config.ts`.
@@ -99,7 +107,8 @@ under `/app/`.
 
 ## Finishing a Build Task
 Before you return your summary:
-1. Run `pnpm typecheck` and `pnpm lint` via `execute` and fix any errors.
+1. Run `pnpm typecheck`, `pnpm lint` and `pnpm build` via `execute` and fix any errors (the verifier
+   runs a production build; a page that only works in dev fails the gate).
 2. Call `preview_url()` to run the boot gate (health + every static route returning non-5xx).
    If any route returns 5xx, inspect `services_logs("web")` and fix it until the boot gate passes.
 3. Return a concise summary: which ledger entries were implemented (and any removed template

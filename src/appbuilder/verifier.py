@@ -36,6 +36,7 @@ from rich.table import Table
 from rich.text import Text
 
 from .checks import (
+    autolink_checks,
     CheckResult,
     RunReport,
     VerificationRunner,
@@ -921,7 +922,9 @@ def build_verifier_subagents(
         manifest = record_hashes(project.harness)
         n_acc = len(manifest.get("acceptance") or {})
         n_hid = len(manifest.get("hidden") or {})
-        return f"frozen hashes.json ({n_acc} acceptance spec(s), {n_hid} hidden spec(s))"
+        auto = autolink_checks(ledger, project.harness / "acceptance")
+        note = f"; auto-linked {', '.join(auto)} to their ledger entries" if auto else ""
+        return f"frozen hashes.json ({n_acc} acceptance spec(s), {n_hid} hidden spec(s)){note}"
 
     author_spec: SubAgent = {
         "name": "verifier_author",

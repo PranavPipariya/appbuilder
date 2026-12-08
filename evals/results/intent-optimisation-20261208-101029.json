@@ -1,0 +1,494 @@
+{
+  "set": "optimisation",
+  "models": {
+    "intent": "deepseek/deepseek-v4-flash",
+    "verifier": "anthropic/claude-haiku-5.5"
+  },
+  "profile": "developer",
+  "ablate": [],
+  "summary": {
+    "cases": 12,
+    "errors": 0,
+    "question_recall": 0.182,
+    "decision_recall": 0.591,
+    "visible_coverage": 0.682,
+    "question_precision": 0.364,
+    "fp_question_rate_specified": 0.0,
+    "questions_on_specified": 0,
+    "avg_questions_per_case": 1.08,
+    "usd_total": 0.0277,
+    "usd_per_case": 0.0023
+  },
+  "cases": [
+    {
+      "id": "opt-01",
+      "kind": "vague",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 2,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 1,
+      "labels_missed": [
+        "D3"
+      ],
+      "unlabelled_questions": [
+        "Q2: What can an admin do that a regular member cannot?"
+      ],
+      "labels_offered": 0,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Team structure and account creation",
+          "question": "How do users join the team?",
+          "reversibility": "irreversible",
+          "judged": "The request says 'for my team' but does not say how people join. Invite-by-email, team code, and admin-created accounts give different sign-up and access flows, so the builder must pick one to build the sign-up path at all."
+        },
+        {
+          "id": "Q2",
+          "topic": "Admin vs member roles",
+          "question": "What can an admin do that a regular member cannot?",
+          "reversibility": "irreversible",
+          "judged": "Who may create, edit, archive habits and remove members is an access rule the request leaves open. Admin-only, suggest-and-approve, and any-member answers produce different permissions and different UI for members."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Team structure and account creation",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "team setup"
+        },
+        {
+          "q": "Q2",
+          "topic": "Admin vs member roles",
+          "mode": "option",
+          "option": 2,
+          "text": null,
+          "fact_used": "editing"
+        }
+      ],
+      "ledger_entries": 21,
+      "seconds": 49.6,
+      "usd": 0.00184,
+      "error": null
+    },
+    {
+      "id": "opt-02",
+      "kind": "specified",
+      "fully_specified": true,
+      "labels": 0,
+      "asked": 0,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [],
+      "unlabelled_questions": [],
+      "labels_offered": 0,
+      "questions": [],
+      "sim": [],
+      "ledger_entries": 28,
+      "seconds": 45.8,
+      "usd": 0.00185,
+      "error": null
+    },
+    {
+      "id": "opt-03",
+      "kind": "reference",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 2,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D1",
+        "D2"
+      ],
+      "unlabelled_questions": [
+        "Q1: Can a user belong to multiple bands, or is each account tied to a single band?",
+        "Q5: Should all band members have equal permissions, or should there be an admin role?"
+      ],
+      "labels_offered": 1,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Band tenancy",
+          "question": "Can a user belong to multiple bands, or is each account tied to a single band?",
+          "reversibility": "irreversible",
+          "judged": "Whether a user can belong to multiple bands with a selector changes the data model (memberships, band scoping) and which routes show data; the request ('my band') implies one band but the answers differ in access and navigation, so the builder must settle it."
+        },
+        {
+          "id": "Q5",
+          "topic": "Member roles",
+          "question": "Should all band members have equal permissions, or should there be an admin role?",
+          "reversibility": "irreversible",
+          "judged": "Permissions differ observably: any member can delete the band and remove members in answer 0, but only admins can in answer 1. Access rules must be settled to build the request's band membership."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Band tenancy",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q5",
+          "topic": "Member roles",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "who uses it"
+        }
+      ],
+      "ledger_entries": 36,
+      "seconds": 108.4,
+      "usd": 0.00382,
+      "error": null
+    },
+    {
+      "id": "opt-04",
+      "kind": "edit_sequence",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 1,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 0,
+      "labels_missed": [],
+      "unlabelled_questions": [],
+      "labels_offered": 2,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Household formation",
+          "question": "How do roommates create or join a shared household?",
+          "reversibility": "irreversible",
+          "judged": "Answer 0 (invite code), answer 1 (email invite with sign-up auto-join), and answer 2 (global ledger with no household isolation) differ in how users get into a household and who can see which expenses. A test that joins via code, or that checks whether a non-member sees expenses, distinguishes them. Some way of joining a household is required by a multi-roommate splitter, so the decision must be settled."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Household formation",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 23,
+      "seconds": 65.7,
+      "usd": 0.00228,
+      "error": null
+    },
+    {
+      "id": "opt-05",
+      "kind": "vague",
+      "fully_specified": false,
+      "labels": 4,
+      "asked": 1,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D1"
+      ],
+      "unlabelled_questions": [
+        "Q1: Do users need to sign up for an account to book, or can they book as a guest?"
+      ],
+      "labels_offered": 3,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "User accounts",
+          "question": "Do users need to sign up for an account to book, or can they book as a guest?",
+          "reversibility": "irreversible",
+          "judged": "A booking page necessarily requires deciding whether visitors must have an account to book; guest vs account-required flows produce different access rules and different UI flows."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "User accounts",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "who uses it"
+        }
+      ],
+      "ledger_entries": 17,
+      "seconds": 47.0,
+      "usd": 0.00192,
+      "error": null
+    },
+    {
+      "id": "opt-06",
+      "kind": "specified",
+      "fully_specified": true,
+      "labels": 0,
+      "asked": 0,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [],
+      "unlabelled_questions": [],
+      "labels_offered": 0,
+      "questions": [],
+      "sim": [],
+      "ledger_entries": 30,
+      "seconds": 107.5,
+      "usd": 0.00214,
+      "error": null
+    },
+    {
+      "id": "opt-07",
+      "kind": "operational",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 2,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 1,
+      "labels_missed": [],
+      "unlabelled_questions": [
+        "Q2: How should you (the owner) access the waitlist? Only you need to see it.",
+        "Q5: What should happen if someone submits the same email address twice?"
+      ],
+      "labels_offered": 2,
+      "questions": [
+        {
+          "id": "Q2",
+          "topic": "Admin access method",
+          "question": "How should you (the owner) access the waitlist? Only you need to see it.",
+          "reversibility": "irreversible",
+          "judged": "The request says 'I can see the list', so the builder must decide who can view the list. Account-based login, a shared password, and magic links give different access rules: who can sign up, who is rejected, and how access is granted. Any of these is a concrete HTTP or UI test that separates the apps."
+        },
+        {
+          "id": "Q5",
+          "topic": "Duplicate email handling",
+          "question": "What should happen if someone submits the same email address twice?",
+          "reversibility": "irreversible",
+          "judged": "A returning visitor submitting an existing email is a case the builder must handle to store signups at all. Rejecting the duplicate, storing a new row, and updating the timestamp each produce different database state and different visible results, so the answers are testably distinct."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q2",
+          "topic": "Admin access method",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q5",
+          "topic": "Duplicate email handling",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "signup fields"
+        }
+      ],
+      "ledger_entries": 22,
+      "seconds": 68.5,
+      "usd": 0.00235,
+      "error": null
+    },
+    {
+      "id": "opt-08",
+      "kind": "vague",
+      "fully_specified": false,
+      "labels": 4,
+      "asked": 1,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D2"
+      ],
+      "unlabelled_questions": [],
+      "labels_offered": 2,
+      "questions": [
+        {
+          "id": "Q3",
+          "topic": "Recipe privacy and sharing",
+          "question": "Who can see a user's recipes?",
+          "reversibility": "irreversible",
+          "judged": "Whether a user sees only their own recipes, shared public links, or everyone's recipes is an access rule the builder must settle to build any recipe app with users; the three answers give observably different visibility and HTTP responses."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q3",
+          "topic": "Recipe privacy and sharing",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "who uses it"
+        }
+      ],
+      "ledger_entries": 28,
+      "seconds": 126.3,
+      "usd": 0.00388,
+      "error": null
+    },
+    {
+      "id": "opt-09",
+      "kind": "reference",
+      "fully_specified": false,
+      "labels": 2,
+      "asked": 1,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D1"
+      ],
+      "unlabelled_questions": [],
+      "labels_offered": 0,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "User model and sharing",
+          "question": "Who can use the app and how do they collaborate?",
+          "reversibility": "irreversible",
+          "judged": "The request implies a Linear-like tool, so whether the app is single-user, shared per project, or shared per workspace fundamentally changes access rules and who can see what. The user has to settle this to build the requested access model, and each option yields different visibility and invite behaviour testable over HTTP and UI."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "User model and sharing",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "who uses it"
+        }
+      ],
+      "ledger_entries": 40,
+      "seconds": 53.1,
+      "usd": 0.00201,
+      "error": null
+    },
+    {
+      "id": "opt-10",
+      "kind": "specified",
+      "fully_specified": true,
+      "labels": 0,
+      "asked": 0,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [],
+      "unlabelled_questions": [],
+      "labels_offered": 0,
+      "questions": [],
+      "sim": [],
+      "ledger_entries": 25,
+      "seconds": 59.7,
+      "usd": 0.00155,
+      "error": null
+    },
+    {
+      "id": "opt-11",
+      "kind": "vague",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 2,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D3"
+      ],
+      "unlabelled_questions": [
+        "Q1: What fields should a client record have?"
+      ],
+      "labels_offered": 1,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Client data model",
+          "question": "What fields should a client record have?",
+          "reversibility": "irreversible",
+          "judged": "Deciding the client record's field set is required to build a simple CRM at all. The answers differ in which fields the form accepts (address, tags, custom fields), so a test entering or viewing those fields passes for one build and fails for another."
+        },
+        {
+          "id": "Q6",
+          "topic": "Multi-tenancy / data isolation",
+          "question": "Is this CRM for a single freelancer or should it support multiple users (e.g. a small agency)?",
+          "reversibility": "irreversible",
+          "judged": "Whether data is per-user or shared among members or assigned collaborators determines access rules. Tests on who can see a client of another user give different results across the three answers, and the builder has to settle this to build any access control."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Client data model",
+          "mode": "free",
+          "option": null,
+          "text": "Name, company, email, notes",
+          "fact_used": "clients"
+        },
+        {
+          "q": "Q6",
+          "topic": "Multi-tenancy / data isolation",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "who uses it"
+        }
+      ],
+      "ledger_entries": 20,
+      "seconds": 349.1,
+      "usd": 0.00195,
+      "error": null
+    },
+    {
+      "id": "opt-12",
+      "kind": "edit_sequence",
+      "fully_specified": false,
+      "labels": 2,
+      "asked": 1,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D1"
+      ],
+      "unlabelled_questions": [
+        "Q1: Should the app allow anyone to sign up and have their own private todo lists (multi-user, data isolated), or should it be a single-user app where only one person ever uses it?"
+      ],
+      "labels_offered": 1,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "User model \u2014 single personal account vs multi-user service",
+          "question": "Should the app allow anyone to sign up and have their own private todo lists (multi-user, data isolated), or should it be a single-user app where only one person ever uses it?",
+          "reversibility": "irreversible",
+          "judged": "Request says 'todo app with lists' with no mention of accounts; whether lists are per-user (multi-tenant with sign-in) or a single-owner app is a core access/data-model decision the builder must settle to build anything, and the criteria produce clearly different access rules and sign-up behaviour."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "User model \u2014 single personal account vs multi-user service",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "who uses it"
+        }
+      ],
+      "ledger_entries": 27,
+      "seconds": 121.5,
+      "usd": 0.00209,
+      "error": null
+    }
+  ]
+}

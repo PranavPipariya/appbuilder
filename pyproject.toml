@@ -38,3 +38,4 @@ dev = [
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 asyncio_default_fixture_loop_scope = "function"
+faulthandler_timeout = 120

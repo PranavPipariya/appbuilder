@@ -1,0 +1,516 @@
+{
+  "set": "optimisation",
+  "models": {
+    "intent": "deepseek/deepseek-v4-flash",
+    "verifier": "anthropic/claude-haiku-5.5"
+  },
+  "profile": "developer",
+  "ablate": [],
+  "summary": {
+    "cases": 12,
+    "errors": 0,
+    "question_recall": 0.273,
+    "decision_recall": 0.318,
+    "visible_coverage": 0.409,
+    "question_precision": 0.545,
+    "fp_question_rate_specified": 0.333,
+    "questions_on_specified": 1,
+    "avg_questions_per_case": 1.17,
+    "usd_total": 0.0276,
+    "usd_per_case": 0.0023
+  },
+  "cases": [
+    {
+      "id": "opt-01",
+      "kind": "vague",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 3,
+      "asked_matching": 2,
+      "labels_asked": 2,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D3"
+      ],
+      "unlabelled_questions": [
+        "Q1: Who can create, edit, and delete habits in the team?"
+      ],
+      "labels_offered": 0,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Who can create and manage habits",
+          "question": "Who can create, edit, and delete habits in the team?",
+          "reversibility": "irreversible",
+          "judged": "Who may create, edit, or delete habits is an access rule the request doesn't settle; the three answers give different permissions (admin-only creation, anyone creates but only creator edits, anyone edits anything), testable via UI controls and HTTP requests."
+        },
+        {
+          "id": "Q3",
+          "topic": "Team creation and onboarding",
+          "question": "How do teams get created and how do members join?",
+          "reversibility": "irreversible",
+          "judged": "Whether teams are created by users, auto-assigned, or admin-managed determines sign-up flow, who can see which habits, and how membership is granted. Team membership is core to 'for my team' and these flows are observably different."
+        },
+        {
+          "id": "Q4",
+          "topic": "Visibility of individual progress",
+          "question": "Can team members see each other's habit completion data?",
+          "reversibility": "irreversible",
+          "judged": "Visibility of other members' completions is an access/data rule. Full grid visibility, admin-only visibility, and self-only visibility give different results for the same HTTP request or UI view."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Who can create and manage habits",
+          "mode": "free",
+          "option": null,
+          "text": "Any team member can create habits, but only the creator can edit/delete their own habits. There is no mention of admins having special privileges over others' habits.",
+          "fact_used": "editing"
+        },
+        {
+          "q": "Q3",
+          "topic": "Team creation and onboarding",
+          "mode": "option",
+          "option": 2,
+          "text": null,
+          "fact_used": "team setup"
+        },
+        {
+          "q": "Q4",
+          "topic": "Visibility of individual progress",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "visibility"
+        }
+      ],
+      "ledger_entries": 21,
+      "seconds": 489.6,
+      "usd": 0.00215,
+      "error": null
+    },
+    {
+      "id": "opt-02",
+      "kind": "specified",
+      "fully_specified": true,
+      "labels": 0,
+      "asked": 0,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [],
+      "unlabelled_questions": [],
+      "labels_offered": 0,
+      "questions": [],
+      "sim": [],
+      "ledger_entries": 30,
+      "seconds": 434.0,
+      "usd": 0.00223,
+      "error": null
+    },
+    {
+      "id": "opt-03",
+      "kind": "reference",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 1,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D1",
+        "D2",
+        "D3"
+      ],
+      "unlabelled_questions": [
+        "Q1: Can a user belong to multiple bands, or is this a single-band app per account?"
+      ],
+      "labels_offered": 0,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Band tenancy",
+          "question": "Can a user belong to multiple bands, or is this a single-band app per account?",
+          "reversibility": "irreversible",
+          "judged": "The request says 'my band' but does not say whether one user can belong to several bands. Single-band, multi-band with switcher, and invite-only access produce different sign-up flows, data scoping, and access results, so the builder must settle it."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Band tenancy",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 35,
+      "seconds": 508.4,
+      "usd": 0.00201,
+      "error": null
+    },
+    {
+      "id": "opt-04",
+      "kind": "edit_sequence",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 1,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 0,
+      "labels_missed": [],
+      "unlabelled_questions": [],
+      "labels_offered": 2,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Group creation and membership",
+          "question": "How does a roommate group get created and how do people join?",
+          "reversibility": "irreversible",
+          "judged": "Membership model is core to who can see and log expenses for a roommate group; invite-code vs email-invite vs global visibility produce different access rules and flows that tests can distinguish. Some membership mechanism is required to build a group at all, so the builder must settle it."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Group creation and membership",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 22,
+      "seconds": 40.3,
+      "usd": 0.00163,
+      "error": null
+    },
+    {
+      "id": "opt-05",
+      "kind": "vague",
+      "fully_specified": false,
+      "labels": 4,
+      "asked": 3,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 1,
+      "labels_missed": [
+        "D3",
+        "D4"
+      ],
+      "unlabelled_questions": [
+        "Q1: How do customers identify themselves when booking a class?",
+        "Q2: How are classes scheduled on the calendar?"
+      ],
+      "labels_offered": 0,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Customer identity for booking",
+          "question": "How do customers identify themselves when booking a class?",
+          "reversibility": "irreversible",
+          "judged": "Whether a visitor must sign up/in to book, or can book as a guest, is core to who can create a booking. A test that books as an anonymous visitor passes under one answer and fails under the other."
+        },
+        {
+          "id": "Q2",
+          "topic": "Class schedule model",
+          "question": "How are classes scheduled on the calendar?",
+          "reversibility": "irreversible",
+          "judged": "A recurring template versus one-time classes changes the data model and what customers book (a specific date instance vs a single class). The request 'booking page for my yoga classes' implies a schedule, so the builder must settle how classes repeat."
+        },
+        {
+          "id": "Q8",
+          "topic": "Admin/teacher management",
+          "question": "Who can manage classes and view all bookings?",
+          "reversibility": "irreversible",
+          "judged": "The request does not say who manages classes. The builder must settle whether there is one admin or multiple teachers/roles, since access rules differ observably (who can edit a class, who sees bookings). Even a single-instructor app needs a defined owner for class management."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Customer identity for booking",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q2",
+          "topic": "Class schedule model",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "classes"
+        },
+        {
+          "q": "Q8",
+          "topic": "Admin/teacher management",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "who uses it"
+        }
+      ],
+      "ledger_entries": 24,
+      "seconds": 88.8,
+      "usd": 0.00249,
+      "error": null
+    },
+    {
+      "id": "opt-06",
+      "kind": "specified",
+      "fully_specified": true,
+      "labels": 0,
+      "asked": 1,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [],
+      "unlabelled_questions": [
+        "Q1: Can two tickets have the same subject line?"
+      ],
+      "labels_offered": 0,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Ticket identity and subject uniqueness",
+          "question": "Can two tickets have the same subject line?",
+          "reversibility": "irreversible",
+          "judged": "Whether duplicate subjects are rejected is a business rule the request doesn't address, so the builder must choose; the two answers produce different create results for the same input."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Ticket identity and subject uniqueness",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 30,
+      "seconds": 34.1,
+      "usd": 0.00163,
+      "error": null
+    },
+    {
+      "id": "opt-07",
+      "kind": "operational",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 2,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D2",
+        "D3"
+      ],
+      "unlabelled_questions": [
+        "Q1: How should the owner log in to see the waitlist?"
+      ],
+      "labels_offered": 0,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Authentication for the admin dashboard",
+          "question": "How should the owner log in to see the waitlist?",
+          "reversibility": "irreversible",
+          "judged": "Viewing the waitlist requires an admin access mechanism, and the options differ observably: a shared password, sign-up/sign-in accounts, or magic-link email login. The request says 'I can see the list', so some way to restrict and view the list must be chosen. Routes, forms and access flows differ."
+        },
+        {
+          "id": "Q2",
+          "topic": "Admin access control",
+          "question": "Who can see the waitlist?",
+          "reversibility": "irreversible",
+          "judged": "Who counts as admin is a real access rule. Env-var owner email, any authenticated user, and an admin list each give different results for a second signed-in user at /admin. The request implies only the owner should see the list, so this must be settled."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Authentication for the admin dashboard",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q2",
+          "topic": "Admin access control",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "who sees the list"
+        }
+      ],
+      "ledger_entries": 21,
+      "seconds": 31.1,
+      "usd": 0.00191,
+      "error": null
+    },
+    {
+      "id": "opt-08",
+      "kind": "vague",
+      "fully_specified": false,
+      "labels": 4,
+      "asked": 1,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D2",
+        "D4"
+      ],
+      "unlabelled_questions": [],
+      "labels_offered": 1,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "User tenancy",
+          "question": "Who can use the app, and can recipes be shared?",
+          "reversibility": "irreversible",
+          "judged": "Request says 'save recipes' with no mention of sharing, so the access model is needed to build at all. Answer 0 (single user) vs answer 1 (per-user isolation) differ in whether a second user can see recipes; answer 2 adds sharing, which is a different access rule. A test that logs in as User B and requests User A's recipe passes for one and fails for another."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "User tenancy",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "who uses it"
+        }
+      ],
+      "ledger_entries": 23,
+      "seconds": 128.7,
+      "usd": 0.00272,
+      "error": null
+    },
+    {
+      "id": "opt-09",
+      "kind": "reference",
+      "fully_specified": false,
+      "labels": 2,
+      "asked": 0,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 1,
+      "labels_missed": [
+        "D1"
+      ],
+      "unlabelled_questions": [],
+      "labels_offered": 0,
+      "questions": [],
+      "sim": [],
+      "ledger_entries": 44,
+      "seconds": 191.1,
+      "usd": 0.00391,
+      "error": null
+    },
+    {
+      "id": "opt-10",
+      "kind": "specified",
+      "fully_specified": true,
+      "labels": 0,
+      "asked": 0,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [],
+      "unlabelled_questions": [],
+      "labels_offered": 0,
+      "questions": [],
+      "sim": [],
+      "ledger_entries": 25,
+      "seconds": 37.5,
+      "usd": 0.00149,
+      "error": null
+    },
+    {
+      "id": "opt-11",
+      "kind": "vague",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 1,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D2",
+        "D3"
+      ],
+      "unlabelled_questions": [],
+      "labels_offered": 0,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "User model \u2014 who can access the CRM",
+          "question": "Who should be able to use this CRM?",
+          "reversibility": "irreversible",
+          "judged": "Whether the app is single-user, has guest clients who sign in, or is a shared multi-user workspace determines who can sign up, what data each account sees, and who can edit records. The request ('my freelance clients') does not settle access model, so the builder must choose; the answers produce different access rules and tests (e.g., user B seeing user A's client)."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "User model \u2014 who can access the CRM",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "who uses it"
+        }
+      ],
+      "ledger_entries": 22,
+      "seconds": 107.4,
+      "usd": 0.00207,
+      "error": null
+    },
+    {
+      "id": "opt-12",
+      "kind": "edit_sequence",
+      "fully_specified": false,
+      "labels": 2,
+      "asked": 1,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D1",
+        "D2"
+      ],
+      "unlabelled_questions": [
+        "Q1: Is this a single-user app (one global todo list for everyone who signs in) or a multi-user app where each person has their own private lists?"
+      ],
+      "labels_offered": 0,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Who can create and see lists",
+          "question": "Is this a single-user app (one global todo list for everyone who signs in) or a multi-user app where each person has their own private lists?",
+          "reversibility": "irreversible",
+          "judged": "Request says lists with tasks but does not say who sees them; visibility/ownership is an access rule that must be settled to build anything multi-user, and the three answers give different access results (private, all-visible, shared)."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Who can create and see lists",
+          "mode": "option",
+          "option": 2,
+          "text": null,
+          "fact_used": "sharing"
+        }
+      ],
+      "ledger_entries": 27,
+      "seconds": 129.7,
+      "usd": 0.00337,
+      "error": null
+    }
+  ]
+}

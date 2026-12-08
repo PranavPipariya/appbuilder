@@ -997,3 +997,19 @@ def test_results_table_checks_command_toolbar_and_commit_sha_link(tmp_path: Path
     assert not evaluate_gate(p, ledger).passed
     update_verdict_commit_sha(p, "run-1", new_sha)
     assert evaluate_gate(p, ledger).passed
+
+
+def test_autolink_checks_named_after_ledger_entries(tmp_path):
+    from appbuilder.checks import autolink_checks
+    from appbuilder.ledger import Ledger
+    led = Ledger(tmp_path / "intent")
+    for t in ("Reading list exists", "Private books"):
+        e = led.propose(title=t, statement=t, source="stated", by="intent"); led.set_status(e, "approved", by="user")
+    acc = tmp_path / "acceptance"; acc.mkdir()
+    (acc / "app.spec.ts").write_text('test("[I-01] reading list is shown", async () => {});\n'
+                                     'test("[I-02] negative: other user cannot see my books", async () => {});\n'
+                                     'test("[I-99] entry that does not exist", async () => {});\n'
+                                     'test("[AC-01a] already-style id", async () => {});\n')
+    assert autolink_checks(led, acc) == ["I-01", "I-02"]
+    assert led.entries["I-01"].acceptance == ["I-01"] and led.entries["I-02"].negative == ["I-02"]
+    assert autolink_checks(led, acc) == []          # idempotent

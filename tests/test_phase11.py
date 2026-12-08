@@ -24,7 +24,7 @@ def test_behavior_test_off_asks_every_candidate(tmp_path):
     judge = ScriptedModel(script=[])
     r = asyncio.run(draft_intent("x", settings=s, tracer=Tracer(harness_dir=tmp_path),
                                  intent_model=ScriptedModel(script=[ai("", call("IntentDraft", **DRAFT))]), judge_model=judge))
-    assert sum(len(x) for x in r.rounds) == 3 and r.folded == [] and r.out_of_scope == [] and judge.seen == []
+    assert sum(len(x) for x in r.rounds) + len(r.choices) == 3 and r.folded == [] and r.out_of_scope == [] and judge.seen == []
 
 
 def test_holdout_gate(tmp_path, monkeypatch):

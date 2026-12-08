@@ -248,6 +248,28 @@ def extract_all_spec_check_ids(acceptance_dir: Path) -> dict[str, str]:
     return out
 
 
+ENTRY_CHECK_RE = re.compile(r"^(I-\d+)(?:[a-z]\d*)?$")
+
+
+def autolink_checks(ledger: Ledger, acceptance_dir: Path) -> list[str]:
+    """Harness repair: a check titled with a ledger entry id (`[I-01] …`, `[I-01n] …`) belongs to that
+    entry. Link any that the author didn't, so a correct app can pass the gate. Returns linked ids."""
+    linked: list[str] = []
+    texts = {spec: spec.read_text(errors="replace") for spec in list_spec_files(acceptance_dir)}
+    for cid in extract_all_spec_check_ids(acceptance_dir):
+        m = ENTRY_CHECK_RE.match(cid)
+        if not m:
+            continue
+        entry = ledger.entries.get(m.group(1))
+        if entry is None or entry.status not in ("approved", "done") or cid in entry.checks:
+            continue
+        line = next((l for t in texts.values() for l in t.splitlines() if f"[{cid}]" in l), "")
+        negative = cid.endswith("n") or "negative" in line.lower()
+        ledger.link_check(entry.id, cid, negative=negative, by="harness")
+        linked.append(cid)
+    return linked
+
+
 def compute_check_hashes(harness_dir: Path) -> dict[str, Any]:
     """Compute SHA-256 hashes over `contract.json`, visible acceptance specs, and hidden specs."""
     acc_dir = harness_dir / "acceptance"
@@ -1069,6 +1091,9 @@ class VerificationRunner:
         verify_dir = self.project.harness / "runs" / run_id / "verify"
         verify_dir.mkdir(parents=True, exist_ok=True)
         ev_virtual = f"/runs/{run_id}/verify"
+
+        # 0. Link checks named after ledger entries (author slip-up; changes the ledger, never the specs)
+        autolink_checks(self.ledger, self.project.harness / "acceptance")
 
         # 1. Hash verification
         hres = verify_hashes(self.project.harness)

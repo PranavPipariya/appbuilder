@@ -1,0 +1,599 @@
+{
+  "set": "optimisation",
+  "models": {
+    "intent": "deepseek/deepseek-v4-flash",
+    "verifier": "anthropic/claude-haiku-5.5"
+  },
+  "profile": "developer",
+  "ablate": [],
+  "summary": {
+    "cases": 12,
+    "errors": 0,
+    "question_recall": 0.227,
+    "decision_recall": 0.455,
+    "visible_coverage": 0.5,
+    "question_precision": 0.333,
+    "fp_question_rate_specified": 0.333,
+    "questions_on_specified": 1,
+    "avg_questions_per_case": 1.58,
+    "usd_total": 0.0274,
+    "usd_per_case": 0.0023
+  },
+  "cases": [
+    {
+      "id": "opt-01",
+      "kind": "vague",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 4,
+      "asked_matching": 2,
+      "labels_asked": 2,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D3"
+      ],
+      "unlabelled_questions": [
+        "Q2: Who defines the habits that the team tracks?",
+        "Q3: What fields does a habit have?"
+      ],
+      "labels_offered": 0,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Team creation and membership",
+          "question": "How are teams created and who can join?",
+          "reversibility": "irreversible",
+          "judged": "The request 'for my team' does not say how teams are organized, who belongs to which team, or who can create teams. A single shared team, self-service create/join with invites, and admin-managed multi-team assignment give different sign-up, access and navigation flows, so the builder must settle this to build the requested app."
+        },
+        {
+          "id": "Q2",
+          "topic": "Habit definition",
+          "question": "Who defines the habits that the team tracks?",
+          "reversibility": "irreversible",
+          "judged": "Whether habits are shared by the team, personal to each member, or both determines who can create, edit, delete and see habits. These are access rules and data-model differences that a test can detect, and the request ('habit tracker for my team') implies the team is central but does not say which model is wanted."
+        },
+        {
+          "id": "Q3",
+          "topic": "Habit data model",
+          "question": "What fields does a habit have?",
+          "reversibility": "irreversible",
+          "judged": "The habit's data model differs: a yes/no daily check, a daily-or-weekly frequency, or a numeric target with units. Logging flows and what the dashboard shows differ accordingly, so the builder has to choose one to build the core feature."
+        },
+        {
+          "id": "Q4",
+          "topic": "Visibility of logs",
+          "question": "Can team members see each other's habit logs?",
+          "reversibility": "irreversible",
+          "judged": "Visibility of other members' logs is an access rule. Seeing all members' logs, admin-only visibility, or only one's own log produce different responses to the same HTTP requests, and the team-tracker purpose makes this a core choice."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Team creation and membership",
+          "mode": "option",
+          "option": 2,
+          "text": null,
+          "fact_used": "team setup"
+        },
+        {
+          "q": "Q2",
+          "topic": "Habit definition",
+          "mode": "option",
+          "option": 2,
+          "text": null,
+          "fact_used": "editing"
+        },
+        {
+          "q": "Q3",
+          "topic": "Habit data model",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q4",
+          "topic": "Visibility of logs",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "visibility"
+        }
+      ],
+      "ledger_entries": 18,
+      "seconds": 39.5,
+      "usd": 0.00188,
+      "error": null
+    },
+    {
+      "id": "opt-02",
+      "kind": "specified",
+      "fully_specified": true,
+      "labels": 0,
+      "asked": 0,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [],
+      "unlabelled_questions": [],
+      "labels_offered": 0,
+      "questions": [],
+      "sim": [],
+      "ledger_entries": 33,
+      "seconds": 90.6,
+      "usd": 0.00327,
+      "error": null
+    },
+    {
+      "id": "opt-03",
+      "kind": "reference",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 1,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D1"
+      ],
+      "unlabelled_questions": [
+        "Q1: Can a user belong to multiple bands, or is each account tied to one band?"
+      ],
+      "labels_offered": 2,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Band membership model",
+          "question": "Can a user belong to multiple bands, or is each account tied to one band?",
+          "reversibility": "irreversible",
+          "judged": "The request implies a single band context, but whether a user can belong to multiple bands and switch between them is a core access/data-model question. Answer 0 (one band per user, separate instances) and answer 1 (multi-band membership with switching and cross-band invites) produce different sign-up flows, membership rules and visible data, so the builder must settle it."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Band membership model",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 40,
+      "seconds": 105.5,
+      "usd": 0.00381,
+      "error": null
+    },
+    {
+      "id": "opt-04",
+      "kind": "edit_sequence",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 2,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D3"
+      ],
+      "unlabelled_questions": [
+        "Q7: What currency should expenses use?"
+      ],
+      "labels_offered": 1,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Account model",
+          "question": "How do roommates get accounts and join a group?",
+          "reversibility": "irreversible",
+          "judged": "Access model differs: accounts with invite codes (answer 0), no accounts with URL/group ID and free-text payer (answer 1), or email invitations requiring sign-up (answer 2). A test of whether an unauthenticated user can open a group, or whether a user can join via code versus email invite, gives different results. The request ('everyone logs who paid what') implies some way to tell roommates apart, so the access model must be settled."
+        },
+        {
+          "id": "Q7",
+          "topic": "Currency",
+          "question": "What currency should expenses use?",
+          "reversibility": "irreversible",
+          "judged": "Currency handling changes observable behaviour: fixed USD (answer 0), a per-group currency (answer 1), or mixed currencies with conversion (answer 2). Tests that check displayed symbols or converted totals yield different results. The request mentions no currency, so the builder has to pick a currency model to show amounts at all. Answer 2 requires exchange rates, which goes beyond the request, but the choice between answers still matters for the minimal build, so the decision is in scope."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Account model",
+          "mode": "you_decide",
+          "option": null,
+          "text": "",
+          "fact_used": ""
+        },
+        {
+          "q": "Q7",
+          "topic": "Currency",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "currency"
+        }
+      ],
+      "ledger_entries": 24,
+      "seconds": 38.1,
+      "usd": 0.00201,
+      "error": null
+    },
+    {
+      "id": "opt-05",
+      "kind": "vague",
+      "fully_specified": false,
+      "labels": 4,
+      "asked": 3,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D2",
+        "D3"
+      ],
+      "unlabelled_questions": [
+        "Q1: Do users need to create an account to book, or can anyone book without signing up?",
+        "Q3: Are classes one-time events or recurring (e.g., weekly at the same time)?"
+      ],
+      "labels_offered": 1,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Who can book classes",
+          "question": "Do users need to create an account to book, or can anyone book without signing up?",
+          "reversibility": "irreversible",
+          "judged": "Guest booking without an account versus sign-in-required booking is a core access rule; a test of booking as a non-signed-in visitor passes under one answer and fails under the other."
+        },
+        {
+          "id": "Q3",
+          "topic": "Class schedule recurrence",
+          "question": "Are classes one-time events or recurring (e.g., weekly at the same time)?",
+          "reversibility": "irreversible",
+          "judged": "One-time classes versus recurring series change the data model and booking target (a specific date instance vs a series), so the answers produce observably different apps. The request ('yoga classes') does not settle this, so the builder must choose."
+        },
+        {
+          "id": "Q4",
+          "topic": "Admin interface",
+          "question": "Who manages the classes and how?",
+          "reversibility": "irreversible",
+          "judged": "Who can create and edit classes (single admin, per-instructor scoping, or DB-only) changes access rules and admin UI. The request does not settle who manages classes, so it must be decided."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Who can book classes",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "who uses it"
+        },
+        {
+          "q": "Q3",
+          "topic": "Class schedule recurrence",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "classes"
+        },
+        {
+          "q": "Q4",
+          "topic": "Admin interface",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "who uses it, classes"
+        }
+      ],
+      "ledger_entries": 22,
+      "seconds": 64.5,
+      "usd": 0.00198,
+      "error": null
+    },
+    {
+      "id": "opt-06",
+      "kind": "specified",
+      "fully_specified": true,
+      "labels": 0,
+      "asked": 0,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [],
+      "unlabelled_questions": [],
+      "labels_offered": 0,
+      "questions": [],
+      "sim": [],
+      "ledger_entries": 30,
+      "seconds": 54.9,
+      "usd": 0.00197,
+      "error": null
+    },
+    {
+      "id": "opt-07",
+      "kind": "operational",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 1,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 1,
+      "labels_missed": [
+        "D2",
+        "D3"
+      ],
+      "unlabelled_questions": [
+        "Q1: How do you want to access the waitlist admin page?"
+      ],
+      "labels_offered": 0,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Admin authentication method",
+          "question": "How do you want to access the waitlist admin page?",
+          "reversibility": "irreversible",
+          "judged": "The request says the owner can see the list, so the app must control who can view it. Sign-up/password, magic link, and shared-password access each lock /admin differently; tests for login flow and rejection of unauthorized visitors would differ."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Admin authentication method",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 22,
+      "seconds": 46.8,
+      "usd": 0.00184,
+      "error": null
+    },
+    {
+      "id": "opt-08",
+      "kind": "vague",
+      "fully_specified": false,
+      "labels": 4,
+      "asked": 2,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D2",
+        "D4"
+      ],
+      "unlabelled_questions": [
+        "Q1: What fields should a recipe have beyond name, ingredients, and instructions?"
+      ],
+      "labels_offered": 1,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Recipe data model",
+          "question": "What fields should a recipe have beyond name, ingredients, and instructions?",
+          "reversibility": "irreversible",
+          "judged": "Answer 0 makes notes optional and hides or shows 'No notes' when empty; answer 1 makes ingredient quantity and unit required, numbered steps and prep/cook/serving display, and rejects negative prep time. These are different form validation and display rules, so a test on required fields or numbering separates them. Answer 2 adds photos, filters, source URLs and difficulty, which are optional extras the request never mentions. Its features are not needed to build a recipe app that saves recipes, so it is out of scope. The request does require the decision about what fields a recipe has, so the answers 0 and 1 are in scope."
+        },
+        {
+          "id": "Q3",
+          "topic": "Recipe ownership and sharing",
+          "question": "Can other people see or use your recipes?",
+          "reversibility": "irreversible",
+          "judged": "Visibility determines who can see whose recipes: private-only, all-public with search, or per-recipe sharing. A user from one account can or cannot open another user's recipe URL, so access tests differ. The request ('save recipes') does not settle who can see them, so this must be decided."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Recipe data model",
+          "mode": "free",
+          "option": null,
+          "text": "title, ingredients as free text lines, steps, optional photo upload",
+          "fact_used": "recipes"
+        },
+        {
+          "q": "Q3",
+          "topic": "Recipe ownership and sharing",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "who uses it"
+        }
+      ],
+      "ledger_entries": 22,
+      "seconds": 52.1,
+      "usd": 0.00219,
+      "error": null
+    },
+    {
+      "id": "opt-09",
+      "kind": "reference",
+      "fully_specified": false,
+      "labels": 2,
+      "asked": 2,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 0,
+      "labels_missed": [],
+      "unlabelled_questions": [
+        "Q3: Should task statuses be a fixed simple set, or can you define your own per project?"
+      ],
+      "labels_offered": 1,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "User model \u2014 single person vs shareable",
+          "question": "Who can use this app? Is it strictly for you alone, or can you invite collaborators to a side project?",
+          "reversibility": "irreversible",
+          "judged": "Single-user vs public read-only link vs multi-member access are different access rules and data models. The request ('like Linear') implies a workspace, but whether others can see or join projects is an access decision the builder must settle, and the three answers produce different HTTP results (e.g., 403 vs 404 vs anonymous read access)."
+        },
+        {
+          "id": "Q3",
+          "topic": "Task statuses \u2014 fixed or customizable",
+          "question": "Should task statuses be a fixed simple set, or can you define your own per project?",
+          "reversibility": "irreversible",
+          "judged": "Default status and the set of statuses are core data model and business rules needed to create tasks at all. Todo/Backlog defaults and transition rules versus custom statuses produce observably different status values and state transitions."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "User model \u2014 single person vs shareable",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "who uses it"
+        },
+        {
+          "q": "Q3",
+          "topic": "Task statuses \u2014 fixed or customizable",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "core features"
+        }
+      ],
+      "ledger_entries": 39,
+      "seconds": 67.4,
+      "usd": 0.00229,
+      "error": null
+    },
+    {
+      "id": "opt-10",
+      "kind": "specified",
+      "fully_specified": true,
+      "labels": 0,
+      "asked": 1,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [],
+      "unlabelled_questions": [
+        "Q1: How should a message's author be identified to readers?"
+      ],
+      "labels_offered": 0,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Author identity display",
+          "question": "How should a message's author be identified to readers?",
+          "reversibility": "irreversible",
+          "judged": "The request requires a signed-up user to post messages but does not say what identity is shown as author or what sign-up fields exist. Answers differ observably: sign-up form fields differ (email+password only vs. an extra display name or username field), and the author shown on each message differs (full email vs. display name vs. @username). Username uniqueness and validation errors are also testable differences."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Author identity display",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 28,
+      "seconds": 59.1,
+      "usd": 0.00199,
+      "error": null
+    },
+    {
+      "id": "opt-11",
+      "kind": "vague",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 2,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D1",
+        "D2",
+        "D3"
+      ],
+      "unlabelled_questions": [
+        "Q1: Beyond basic client contact info, what else should the CRM track?",
+        "Q4: What fields should a client record contain?"
+      ],
+      "labels_offered": 0,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Core entities tracked",
+          "question": "Beyond basic client contact info, what else should the CRM track?",
+          "reversibility": "irreversible",
+          "judged": "Whether projects and invoices exist is a core data-model and navigation question. The request ('CRM for freelance clients') does not settle whether projects or invoices are part of the app, so the builder must decide. The answers yield different nav, client pages, and create flows."
+        },
+        {
+          "id": "Q4",
+          "topic": "Client data fields",
+          "question": "What fields should a client record contain?",
+          "reversibility": "irreversible",
+          "judged": "The set of client fields (minimal vs standard, including Tags, Status, Address, Website) is a data-model decision the builder must make to build the client form. The answers produce different forms, validations, and filters."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Core entities tracked",
+          "mode": "option",
+          "option": 2,
+          "text": null,
+          "fact_used": "projects"
+        },
+        {
+          "q": "Q4",
+          "topic": "Client data fields",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "clients"
+        }
+      ],
+      "ledger_entries": 24,
+      "seconds": 62.8,
+      "usd": 0.00216,
+      "error": null
+    },
+    {
+      "id": "opt-12",
+      "kind": "edit_sequence",
+      "fully_specified": false,
+      "labels": 2,
+      "asked": 1,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D1"
+      ],
+      "unlabelled_questions": [],
+      "labels_offered": 0,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "List sharing and collaboration",
+          "question": "Should lists be private to each user, or can they be shared with or assigned to other users?",
+          "reversibility": "irreversible",
+          "judged": "Access model is core to the app: private per-user lists, shared lists via link, or workspace membership produce different access rules and visible data, so the builder must choose one."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "List sharing and collaboration",
+          "mode": "option",
+          "option": 2,
+          "text": null,
+          "fact_used": "sharing"
+        }
+      ],
+      "ledger_entries": 26,
+      "seconds": 103.4,
+      "usd": 0.00205,
+      "error": null
+    }
+  ]
+}

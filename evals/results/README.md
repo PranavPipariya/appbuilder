@@ -28,3 +28,17 @@ Observations:
 - `broken_migration` (column renamed in the SQL) passed the static migration check and was caught only by behavior. A schema-vs-migration drift check (generate into a temp dir; any new migration = drift) would catch it statically.
 - Checks run serially, so after the first failure the rest are skipped and also show as failing; "caught by" lists overstate attribution. Detection is unaffected.
 - Model-written bugs (`--generate`) and the user's hand-written bugs (`evals/bugs/user/`) use the same runner; pending the cost go-ahead and the user's bugs.
+
+## Intent: reversible decisions become non-blocking choices (8 Dec)
+
+Brief §5.4: irreversible decisions wait for the user; reversible ones resolve to the recommended default. In Plan mode, reversible-but-distinguishable decisions are now shown on the card as changeable choices (`q2 b`) instead of blocking questions. Evaluator fixed at the same time (opt-in extras now count as offered), and both arms run with the fixed evaluator, 2 runs each:
+
+| | ask everything (`--ablate reversible_defaults`) | **split (kept)** |
+|---|---|---|
+| Questions on fully specified prompts | 7, 10 (avg 8.5) | **0, 1 (avg 0.5)** |
+| Blocking questions per case | 3.17, 3.75 | **1.08, 1.50** |
+| Blocking-question precision | 0.46, 0.32 | 0.36, 0.54 |
+| Decision recall (asked or offered) | 0.73, 0.68 | 0.59, 0.77 |
+| Visible coverage | 0.77, 0.82 | 0.68, 0.82 |
+
+Also tried and **reverted** (2 runs): a "settled by the request" judge criterion — recall 0.41/0.50, specified-prompt questions 9/10 (no improvement).

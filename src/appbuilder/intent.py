@@ -192,9 +192,10 @@ Return one judgment per decision id."""
 class IntentResult:
     draft: IntentDraft
     judgments: dict[str, Judgment]
-    rounds: list[list[Candidate]]           # questions to ask, ≤4 per round, irreversible first
+    rounds: list[list[Candidate]]           # blocking questions: irreversible, in scope, distinguishable; ≤4 per round
     folded: list[Candidate]                 # in scope but not distinguishable → visible assumptions
     out_of_scope: list[Candidate] = field(default_factory=list)  # feature ideas → opt-in extras
+    choices: list[Candidate] = field(default_factory=list)       # reversible + distinguishable → shown with options, default = recommended
     cost_usd: float = 0.0
 
 
@@ -251,13 +252,19 @@ async def draft_intent(
             return "extra"
         return "ask" if j.distinguishable else "assume"
 
-    ask = [c for c in draft.candidates if verdict(c) == "ask"]
+    worth = [c for c in draft.candidates if verdict(c) == "ask"]
     folded = [c for c in draft.candidates if verdict(c) == "assume"]
     out_of_scope = [c for c in draft.candidates if verdict(c) == "extra"]
-    ask.sort(key=lambda c: (c.reversibility != "irreversible",))
+    # Brief §5.4: irreversible decisions wait for the user; reversible ones resolve to the recommended
+    # default without blocking (shown on the card as changeable choices). The ablation asks both.
+    if settings.off("reversible_defaults"):
+        ask, choices = worth, []
+    else:
+        ask = [c for c in worth if c.reversibility == "irreversible"]
+        choices = [c for c in worth if c.reversibility != "irreversible"]
     rounds = [ask[i:i + max_per_round] for i in range(0, len(ask), max_per_round)]
     return IntentResult(draft=draft, judgments=judgments, rounds=rounds, folded=folded, out_of_scope=out_of_scope,
-                        cost_usd=tracer.run_cost() - start)
+                        choices=choices, cost_usd=tracer.run_cost() - start)
 
 
 # ------------------------------------------------------------------ answers and review
@@ -290,6 +297,7 @@ class Answer:
 @dataclass
 class Review:
     approved: bool = True
+    choices: dict[str, int | str] = field(default_factory=dict)  # candidate id → option index or free text
     extras: set[int] = field(default_factory=set)               # indexes of extras picked
     design: int = 0                                             # chosen design direction
     rejected_assumptions: set[int] = field(default_factory=set)
@@ -338,7 +346,16 @@ async def run_plan(result: IntentResult, answerer: Answerer) -> tuple[PlanCard, 
         for c in rnd:
             answers.append(await answerer.answer(c, n))
     card = PlanCard(result=result, answers=answers)
-    return card, await answerer.review(card)
+    review = await answerer.review(card)
+    for c in result.choices:  # non-blocking choices: the recommended default unless the user changed it on the card
+        picked = review.choices.get(c.id)
+        if isinstance(picked, int):
+            card.answers.append(Answer(c, option=picked))
+        elif isinstance(picked, str) and picked:
+            card.answers.append(Answer(c, free_text=picked))
+        else:
+            card.answers.append(Answer(c, option=c.recommended, you_decide=True))
+    return card, review
 
 
 # ------------------------------------------------------------------ apply to the ledger

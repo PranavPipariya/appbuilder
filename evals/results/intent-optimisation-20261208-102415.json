@@ -1,0 +1,572 @@
+{
+  "set": "optimisation",
+  "models": {
+    "intent": "deepseek/deepseek-v4-flash",
+    "verifier": "anthropic/claude-haiku-5.5"
+  },
+  "profile": "developer",
+  "ablate": [],
+  "summary": {
+    "cases": 12,
+    "errors": 0,
+    "question_recall": 0.273,
+    "decision_recall": 0.773,
+    "visible_coverage": 0.818,
+    "question_precision": 0.538,
+    "fp_question_rate_specified": 0.333,
+    "questions_on_specified": 1,
+    "avg_questions_per_case": 1.5,
+    "usd_total": 0.0253,
+    "usd_per_case": 0.0021
+  },
+  "cases": [
+    {
+      "id": "opt-01",
+      "kind": "vague",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 3,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D2"
+      ],
+      "unlabelled_questions": [
+        "Q1: Who can create a team, and what privileges does the creator have?",
+        "Q3: What properties does a habit have?"
+      ],
+      "labels_offered": 1,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Team creation and ownership",
+          "question": "Who can create a team, and what privileges does the creator have?",
+          "reversibility": "irreversible",
+          "judged": "The request ('for my team') does not settle who can create teams, who administers them, or how membership works. Answer 0 (creator becomes admin who can rename/delete/remove), answer 1 (no member can remove others or delete), and answer 2 (super-admin creates teams, users request to join) produce different access rules that a test can distinguish."
+        },
+        {
+          "id": "Q3",
+          "topic": "Habit definition model",
+          "question": "What properties does a habit have?",
+          "reversibility": "irreversible",
+          "judged": "Building a habit requires settling what fields a habit has and what a log entry stores. Answer 0 (frequency and target count with weekly targets), answer 1 (name only, boolean done), and answer 2 (units, numeric logs, time of day, colour, tags) produce different data models and creation flows that tests can distinguish."
+        },
+        {
+          "id": "Q5",
+          "topic": "Time zone handling",
+          "question": "How are daily resets handled across time zones in a team?",
+          "reversibility": "irreversible",
+          "judged": "Streaks and 'today' need a day boundary, and the request does not specify one. Per-user local midnight, a team time zone, and UTC give different results for the same check-in time, so a test at 23:00 can tell them apart."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Team creation and ownership",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "team setup"
+        },
+        {
+          "q": "Q3",
+          "topic": "Habit definition model",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q5",
+          "topic": "Time zone handling",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "streak rule"
+        }
+      ],
+      "ledger_entries": 25,
+      "seconds": 93.4,
+      "usd": 0.00212,
+      "error": null
+    },
+    {
+      "id": "opt-02",
+      "kind": "specified",
+      "fully_specified": true,
+      "labels": 0,
+      "asked": 0,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [],
+      "unlabelled_questions": [],
+      "labels_offered": 0,
+      "questions": [],
+      "sim": [],
+      "ledger_entries": 28,
+      "seconds": 89.1,
+      "usd": 0.00193,
+      "error": null
+    },
+    {
+      "id": "opt-03",
+      "kind": "reference",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 1,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D1"
+      ],
+      "unlabelled_questions": [
+        "Q1: Who can access the app and how do they get accounts?"
+      ],
+      "labels_offered": 2,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "User accounts and membership",
+          "question": "Who can access the app and how do they get accounts?",
+          "reversibility": "irreversible",
+          "judged": "The request implies a multi-member band sharing one board, so the builder must settle how members get in. Invite-by-email, join code, and shared password give observably different sign-up and access flows and different authorization rules."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "User accounts and membership",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 34,
+      "seconds": 135.8,
+      "usd": 0.00241,
+      "error": null
+    },
+    {
+      "id": "opt-04",
+      "kind": "edit_sequence",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 3,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D3"
+      ],
+      "unlabelled_questions": [
+        "Q1: How do roommates get into a group?",
+        "Q6: Can roommates leave a group, and what happens to their expenses?"
+      ],
+      "labels_offered": 1,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Account creation and group membership",
+          "question": "How do roommates get into a group?",
+          "reversibility": "irreversible",
+          "judged": "The request says everyone logs expenses in a group of roommates, so the app must decide how people get into the group. Invite-link joining, email invite with accept, and creator-adds-directly produce different access flows and different membership states, which a test can check."
+        },
+        {
+          "id": "Q6",
+          "topic": "Group management and leaving",
+          "question": "Can roommates leave a group, and what happens to their expenses?",
+          "reversibility": "irreversible",
+          "judged": "Roommates will move out, so what happens to a departing member's past expenses and future splits is needed to build the stated expense-splitting behaviour. Keeping history, forbidding leaving, and deleting or reassigning history give observably different data and balances."
+        },
+        {
+          "id": "Q7",
+          "topic": "Multiple groups per user",
+          "question": "Can a user belong to multiple roommate groups?",
+          "reversibility": "irreversible",
+          "judged": "The request describes one simple roommate group, but whether a user can belong to several groups or only one changes account and navigation behaviour. A test can create a second group and see whether it is allowed, so the builder must settle it."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Account creation and group membership",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q6",
+          "topic": "Group management and leaving",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        },
+        {
+          "q": "Q7",
+          "topic": "Multiple groups per user",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 20,
+      "seconds": 47.1,
+      "usd": 0.00173,
+      "error": null
+    },
+    {
+      "id": "opt-05",
+      "kind": "vague",
+      "fully_specified": false,
+      "labels": 4,
+      "asked": 2,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [],
+      "unlabelled_questions": [
+        "Q1: Do users need to sign up for an account to book a class, or can they book as a guest?",
+        "Q2: How are yoga classes defined? Single sessions at specific times, recurring weekly slots, or a mix?"
+      ],
+      "labels_offered": 4,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "User accounts",
+          "question": "Do users need to sign up for an account to book a class, or can they book as a guest?",
+          "reversibility": "irreversible",
+          "judged": "Whether booking requires an account, allows guest booking with name+email, or offers both, is core access control and changes the sign-in flow and booking history. The request ('a booking page') doesn't settle who may book, so the builder must choose."
+        },
+        {
+          "id": "Q2",
+          "topic": "Class scheduling model",
+          "question": "How are yoga classes defined? Single sessions at specific times, recurring weekly slots, or a mix?",
+          "reversibility": "irreversible",
+          "judged": "One-time sessions, recurring weekly classes, or a mix change the data model and what the booking page lists and how a booking targets a date. The request doesn't say which, so the builder must settle it."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "User accounts",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "who uses it"
+        },
+        {
+          "q": "Q2",
+          "topic": "Class scheduling model",
+          "mode": "option",
+          "option": 2,
+          "text": null,
+          "fact_used": "classes"
+        }
+      ],
+      "ledger_entries": 21,
+      "seconds": 310.6,
+      "usd": 0.00203,
+      "error": null
+    },
+    {
+      "id": "opt-06",
+      "kind": "specified",
+      "fully_specified": true,
+      "labels": 0,
+      "asked": 0,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [],
+      "unlabelled_questions": [],
+      "labels_offered": 0,
+      "questions": [],
+      "sim": [],
+      "ledger_entries": 30,
+      "seconds": 236.9,
+      "usd": 0.00197,
+      "error": null
+    },
+    {
+      "id": "opt-07",
+      "kind": "operational",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 3,
+      "asked_matching": 2,
+      "labels_asked": 1,
+      "labels_assumed": 1,
+      "labels_missed": [],
+      "unlabelled_questions": [
+        "Q1: How does the owner access the email list? Should there be a sign-in page, or is it a simple password-protected page?"
+      ],
+      "labels_offered": 1,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Authentication for the owner dashboard",
+          "question": "How does the owner access the email list? Should there be a sign-in page, or is it a simple password-protected page?",
+          "reversibility": "irreversible",
+          "judged": "The request says the owner can see the list, so how the owner authenticates (email/password login at /sign-in, shared password at /dashboard, or no gate at all) is needed to build the access rule. The three options give different access rules: a visitor reaching /dashboard without credentials is redirected, shown a password prompt, or shown the list directly."
+        },
+        {
+          "id": "Q6",
+          "topic": "Deployment target",
+          "question": "Where should the app be deployed live?",
+          "reversibility": "irreversible",
+          "judged": "The request says to put the page live, so a hosting target must be chosen. Each option yields a different URL and host (.vercel.app, .netlify.app, or custom domain), which is an observable difference in where the app is reachable."
+        },
+        {
+          "id": "Q7",
+          "topic": "Database choice",
+          "question": "Which database should be used to store the waitlist emails?",
+          "reversibility": "irreversible",
+          "judged": "Storage is required to keep the email list. Neon Postgres, Turso SQLite, and PlanetScale MySQL are different database engines and hosts, so the stored data and the database a tester inspects differ across the answers."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Authentication for the owner dashboard",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "who sees the list"
+        },
+        {
+          "q": "Q6",
+          "topic": "Deployment target",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": "deploy target"
+        },
+        {
+          "q": "Q7",
+          "topic": "Database choice",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 20,
+      "seconds": 290.2,
+      "usd": 0.0021,
+      "error": null
+    },
+    {
+      "id": "opt-08",
+      "kind": "vague",
+      "fully_specified": false,
+      "labels": 4,
+      "asked": 1,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D2"
+      ],
+      "unlabelled_questions": [],
+      "labels_offered": 2,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "User accounts and data isolation",
+          "question": "Should this be a single-user app (no accounts, local-only) or a multi-user app with accounts where each user sees only their own recipes and meal plans?",
+          "reversibility": "irreversible",
+          "judged": "Whether recipes and meal plans are per-user, shared, or local-only is an access/data-model decision the request ('save recipes', 'my meal plan' implied) forces the builder to settle. The answers produce different visible access rules and storage behavior."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "User accounts and data isolation",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "who uses it"
+        }
+      ],
+      "ledger_entries": 28,
+      "seconds": 282.5,
+      "usd": 0.00206,
+      "error": null
+    },
+    {
+      "id": "opt-09",
+      "kind": "reference",
+      "fully_specified": false,
+      "labels": 2,
+      "asked": 2,
+      "asked_matching": 2,
+      "labels_asked": 2,
+      "labels_assumed": 0,
+      "labels_missed": [],
+      "unlabelled_questions": [],
+      "labels_offered": 0,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "User model \u2014 who gets an account",
+          "question": "Who can use this app? Is it just you, or can you invite collaborators to side projects?",
+          "reversibility": "irreversible",
+          "judged": "Access rules differ: single-owner data (answer 0) versus public share links (answer 1) versus multi-user membership with roles (answer 2). A test that opens a shared link or invites a member passes for one and fails for another. The request ('for my side projects') implies a single user, but who can see a project is a core access decision the builder must settle, so it is in scope even though it is a choice between models."
+        },
+        {
+          "id": "Q2",
+          "topic": "Core data model",
+          "question": "What are the main things you organize work into?",
+          "reversibility": "irreversible",
+          "judged": "The core organizing structure differs: projects-as-top-level (answer 0), a single flat task list with labels (answer 1), or kanban columns per project (answer 2). Each produces different navigation and data models, so tests such as 'tasks belong to a project' or 'tasks have a column_id' separate them. The request does not name a structure, but the builder cannot build without choosing one."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "User model \u2014 who gets an account",
+          "mode": "option",
+          "option": 0,
+          "text": null,
+          "fact_used": "who uses it"
+        },
+        {
+          "q": "Q2",
+          "topic": "Core data model",
+          "mode": "option",
+          "option": 1,
+          "text": null,
+          "fact_used": "core features"
+        }
+      ],
+      "ledger_entries": 37,
+      "seconds": 90.0,
+      "usd": 0.00253,
+      "error": null
+    },
+    {
+      "id": "opt-10",
+      "kind": "specified",
+      "fully_specified": true,
+      "labels": 0,
+      "asked": 1,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [],
+      "unlabelled_questions": [
+        "Q1: What name appears next to each message to identify the author?"
+      ],
+      "labels_offered": 0,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "Author display name",
+          "question": "What name appears next to each message to identify the author?",
+          "reversibility": "irreversible",
+          "judged": "The request requires messages to show an author, but not how it is identified. Showing the full email, a required display name, or a derived name produce different sign-up forms and displayed author text, which tests can tell apart. The builder must settle this to build the request."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "Author display name",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 29,
+      "seconds": 70.1,
+      "usd": 0.00225,
+      "error": null
+    },
+    {
+      "id": "opt-11",
+      "kind": "vague",
+      "fully_specified": false,
+      "labels": 3,
+      "asked": 1,
+      "asked_matching": 1,
+      "labels_asked": 1,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D3"
+      ],
+      "unlabelled_questions": [],
+      "labels_offered": 1,
+      "questions": [
+        {
+          "id": "Q8",
+          "topic": "Account creation",
+          "question": "How do users get accounts?",
+          "reversibility": "irreversible",
+          "judged": "Whether the app supports self sign-up or invite-only multi-user access determines whether an unauthenticated user can create an account, which is an observable access rule. The app must have some account model to be built, so this decision must be settled. The request says 'my clients' and 'freelance', implying a single user, but the answer still changes the access flow and must be chosen."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q8",
+          "topic": "Account creation",
+          "mode": "you_decide",
+          "option": null,
+          "text": null,
+          "fact_used": null
+        }
+      ],
+      "ledger_entries": 21,
+      "seconds": 97.9,
+      "usd": 0.00214,
+      "error": null
+    },
+    {
+      "id": "opt-12",
+      "kind": "edit_sequence",
+      "fully_specified": false,
+      "labels": 2,
+      "asked": 1,
+      "asked_matching": 0,
+      "labels_asked": 0,
+      "labels_assumed": 0,
+      "labels_missed": [
+        "D1",
+        "D2"
+      ],
+      "unlabelled_questions": [
+        "Q1: Who can see a user's lists and tasks?"
+      ],
+      "labels_offered": 0,
+      "questions": [
+        {
+          "id": "Q1",
+          "topic": "List ownership and visibility",
+          "question": "Who can see a user's lists and tasks?",
+          "reversibility": "irreversible",
+          "judged": "The request 'todo app with lists' does not say whether lists are private or shared, so the access model must be settled to build it. Private, link-shared, and workspace-shared apps differ in who can see a list (dashboard, search, URL access), which a test can check directly."
+        }
+      ],
+      "sim": [
+        {
+          "q": "Q1",
+          "topic": "List ownership and visibility",
+          "mode": "option",
+          "option": 2,
+          "text": null,
+          "fact_used": "sharing"
+        }
+      ],
+      "ledger_entries": 25,
+      "seconds": 328.2,
+      "usd": 0.00206,
+      "error": null
+    }
+  ]
+}

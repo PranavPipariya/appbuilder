@@ -97,3 +97,9 @@ One entry per phase: what shipped, the decision and the number for the daily dis
 - **Decision (F26):** a negative assertion ("no error appears") must first wait for the request that would cause the error and check its status — the miss was a check that asserted absence before the server had answered. The template check and the check author's rules now require it. Without the campaign this would have been invisible: the check was green.
 - **Also learned:** a broken migration slipped past the static migration check and was caught only by behavior (idea: a schema-vs-migration drift check).
 - **Spend:** $0.
+
+## Intent tuning with the new credit (8 Dec 2026)
+
+- **Decision:** reversible decisions that matter become non-blocking choices on the plan card (pre-set to the recommendation, changeable with `q<n> <letter>`); only irreversible ones block — the brief's §5.4 rule applied to Plan mode.
+- **Number (A/B, 2 runs each):** questions on fully specified prompts **8.5 → 0.5**; blocking questions per case **3.46 → 1.29**; decisions surfaced unchanged (0.70 vs 0.68). A "settled by the request" criterion was tried and reverted (no gain over 2 runs). Details: `evals/results/README.md`.
+- **Spend:** ~$0.25 (eval runs).

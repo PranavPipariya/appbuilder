@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
 ACCENT = "#8B5CF6"
 LETTERS = "abcd"
-REVIEW_HELP = ("[dim]approve · x2 pick/unpick extra 2 · d1 design 1 · a3: <text> edit assumption 3 · -a3 reject it · "
+REVIEW_HELP = ("[dim]approve · q2 b change choice 2 · x2 pick/unpick extra 2 · d1 design 1 · a3: <text> edit assumption 3 · -a3 reject it · "
                "+a3 restore it · -c2 drop core feature 2 · +s1 add stretch feature 1 · cancel[/]")
 
 
@@ -59,6 +59,14 @@ class TerminalAnswerer:
             for a in card.answers:
                 t.add_row("•", f"{E(a.candidate.topic)}: [bold]{E(a.label)}[/]" + (" [dim](my pick)[/]" if a.you_decide else ""))
             parts += [Text.from_markup("\n[bold]Your answers[/]"), t]
+        if card.result.choices:
+            t = Table(show_header=False, box=None, padding=(0, 1))
+            for i, c in enumerate(card.result.choices, 1):
+                picked = review.choices.get(c.id, c.recommended)
+                label = picked if isinstance(picked, str) else c.options[max(0, min(picked, len(c.options) - 1))].label
+                others = " · ".join(f"{LETTERS[j]}) {E(o.label)}" for j, o in enumerate(c.options) if (isinstance(picked, str) or j != picked))
+                t.add_row(f"[{ACCENT}]q{i}[/]", f"{E(c.topic)}: [bold]{E(label)}[/] [dim]— or {others}[/]")
+            parts += [Text.from_markup("\n[bold]Choices I made[/] [dim](reversible; change any with q<n> <letter>)[/]"), t]
         assumptions = card.assumptions()
         if assumptions:
             t = Table(show_header=False, box=None, padding=(0, 1))
@@ -116,6 +124,13 @@ class TerminalAnswerer:
                 return review
             if low in ("cancel", "stop", "no"):
                 return review
+            if m := re.fullmatch(r"q(\d+)\s+(.+)", raw, flags=re.I):
+                i = int(m[1]) - 1
+                if 0 <= i < len(card.result.choices):
+                    c = card.result.choices[i]
+                    v = m[2].strip()
+                    review.choices[c.id] = LETTERS.index(v.lower()) if len(v) == 1 and v.lower() in LETTERS[:len(c.options)] else v
+                continue
             if m := re.fullmatch(r"x(\d+)", low):
                 i = int(m[1]) - 1
                 if 0 <= i < n_extra:
