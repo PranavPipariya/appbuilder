@@ -363,7 +363,7 @@ class PlanCard:
         for c in self.result.out_of_scope:
             richest = max(c.options, key=lambda o: len(o.implies))
             out.append(Extra(title=c.topic.capitalize(), statement=f"{richest.label}. " + " ".join(richest.implies),
-                             why=f"not part of your request; adds: {richest.label}"))
+                             why=f"outside what you asked for; picking it adds: {richest.label}"))
         return out
 
     def assumptions(self) -> list[Assumption]:

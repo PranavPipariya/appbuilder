@@ -1,0 +1,319 @@
+"""The spec-only user-tester: checks the app the way a user would, against the plan the user approved.
+
+It sees the approved requirements in plain words, the app's goal and its page list, and a running
+clean test environment. It never sees the code, the builder's summary, the contract's test ids or
+the old checks. It looks at pages, writes a check per requirement as a short Playwright body, and
+the harness runs every check twice in parallel against the test environment:
+
+- passed twice or failed twice → reproducible: frozen as a regression check (`UT-NN`) linked to
+  the requirement, hashed so nobody can edit it. A failing check stays failing until the app is
+  fixed; the builder only ever sees its symptom.
+- passed once and failed once → flaky: not frozen; the requirement is tried again next run.
+- the tester can say a requirement can't be checked from the outside; that is raised to the user
+  as a conflict instead of retried forever.
+
+Each frozen check can carry a hidden variant (same behavior, different data) under /hidden/.
+The harness, not the model, decides what reproduced (the explorer's rule).
+"""
+
+from __future__ import annotations
+
+import concurrent.futures as cf
+import itertools
+import json
+import re
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal
+
+from langchain.agents import create_agent
+from langchain.agents.structured_output import ToolStrategy
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.tools import StructuredTool
+from pydantic import BaseModel, Field
+
+from .checks import record_hashes
+from .config import Settings
+from .ledger import Entry, Ledger
+from .models import role_stack
+from .runnerjs import run_browser
+from .stack import Stack
+from .supervise import discover_routes
+from .trace import Tracer
+
+# Helpers available to every check, in probes and in frozen specs alike. They find things the way
+# a person does (labels, roles, visible text), with the template's test ids only as a fallback.
+HELPERS_JS = r"""
+async function firstVisible(cands) {
+  for (const c of cands) { try { if (await c.count()) return c.first(); } catch (e) {} }
+  return cands[cands.length - 1].first();
+}
+async function signUp(page, label = "user") {
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const email = `${label}-${id}@example.test`;
+  const password = "test-password-123";
+  await page.goto("/sign-up");
+  const name = page.getByLabel(/^\s*(full\s+)?name/i);
+  if (await name.count()) await name.first().fill(label + " " + id.slice(-4));
+  await (await firstVisible([page.getByLabel(/e-?mail/i), page.locator('input[type="email"]'), page.getByTestId("email-input")])).fill(email);
+  await (await firstVisible([page.locator('input[type="password"]'), page.getByLabel(/password/i), page.getByTestId("password-input")])).fill(password);
+  await (await firstVisible([page.getByRole("button", { name: /sign ?up|create( an)? account|register|get started/i }), page.locator('button[type="submit"]')])).click();
+  await page.waitForURL((u) => !u.pathname.includes("/sign-up"), { timeout: 15000 });
+  return { email, password };
+}
+async function signIn(page, creds) {
+  await page.goto("/sign-in");
+  await (await firstVisible([page.getByLabel(/e-?mail/i), page.locator('input[type="email"]')])).fill(creds.email);
+  await (await firstVisible([page.locator('input[type="password"]'), page.getByLabel(/password/i)])).fill(creds.password);
+  await (await firstVisible([page.getByRole("button", { name: /sign ?in|log ?in|continue/i }), page.locator('button[type="submit"]')])).click();
+  await page.waitForURL((u) => !u.pathname.includes("/sign-in"), { timeout: 15000 });
+}
+async function dbQuery(sql, params = []) {
+  const c = new PgClient({ connectionString: process.env.DB_RO_URL });
+  await c.connect();
+  try { return (await c.query(sql, params)).rows; } finally { await c.end(); }
+}
+const expectTrue = (cond, msg) => { if (!cond) throw new Error("EXPECTATION: " + msg); };
+"""
+
+# Imports differ by host: probes are CommonJS scripts, frozen checks are Playwright TypeScript specs.
+PROBE_PRELUDE = 'const { expect } = require("@playwright/test");\nconst { Client: PgClient } = require("pg");\n'
+SPEC_PRELUDE = 'import { test, expect } from "@playwright/test";\nimport { Client as PgClient } from "pg";\n'
+
+LOOK_JS = r"""
+  if (%(signed_in)s) await signUp(page, "looker");
+  const resp = await page.goto(%(route)s);
+  await page.waitForLoadState("networkidle").catch(() => {});
+  const items = await page.evaluate(() => {
+    const out = [];
+    for (const el of document.querySelectorAll("a,button,input,select,textarea,label,[role],h1,h2,h3,p,li,form,[data-testid]")) {
+      if (out.length >= 110) break;
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) continue;
+      const label = el.getAttribute("aria-label") || (el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute("placeholder") || (el.innerText || "").trim().slice(0, 70);
+      out.push([el.tagName.toLowerCase(), el.getAttribute("role") || "", el.getAttribute("type") || el.getAttribute("href") || "", label.replace(/\s+/g, " "), el.getAttribute("data-testid") || ""]);
+    }
+    return out;
+  });
+  return { status: resp ? resp.status() : null, url: page.url(), items };
+"""
+
+PROBE_JS = r"""
+  %(body)s
+  return { ok: true };
+"""
+
+TESTER_PROMPT = """You are a careful QA tester. A user approved the requirements below for a web app. Check
+each one the way that user would, by using the running app. You have NOT seen the code, the builder's notes
+or any earlier tests, on purpose.
+
+Tools:
+- `look(route, signed_in)`: the visible elements of a page: [tag, role, type-or-href, label/text, test id].
+- `try_check(requirement_id, expectation, body, negative, variant_body)`: runs your check TWICE against a clean
+  copy of the app (fresh database, production build) and tells you if it passed twice, failed twice or was
+  flaky. `body` is JavaScript inside an async function with `page`, `context`, `browser`, `base` (the app URL),
+  `signUp(page, label)` (signs up a brand-new user, returns {email, password}), `signIn(page, creds)`,
+  `dbQuery(sql, params)` (read-only Postgres; quote the "user" table) and `expectTrue(condition, message)`.
+  Use Playwright: `page.goto`, `page.getByRole(...)`, `page.getByLabel(...)`, `page.getByText(...)`,
+  `.fill`, `.click`, `page.reload()`, `expect`-style waits like `await page.getByText(x).waitFor()`.
+  A second user is `const ctx2 = await browser.newContext({ baseURL: base }); const p2 = await ctx2.newPage();`.
+  `variant_body` (optional, for behavioral checks) tests the SAME behavior with different data: an apostrophe
+  or emoji in a name, a long value, a second record.
+
+Rules:
+1. Write each check from the requirement first, then run it. `expectation` says in one plain sentence what a
+   user should see, e.g. "after adding a book and reloading, the book is still listed under Want to read".
+2. Find things like a person does: roles, labels, visible text. Use `look` first to learn the words on the
+   page. Never rely on test ids unless there is no visible text.
+3. Every check creates its own users and data inside the check. Never assume data from another check, and
+   scope assertions to what this check created (other checks share the database).
+4. When a check FAILS, decide whose fault it is. If the app doesn't do what the requirement says, that is a
+   real failure: keep the check exactly as it is and report it. If your check was wrong about HOW to find
+   something that the app clearly shows (a different button label), fix only how you find it. Never change
+   WHAT you expect to make a check pass.
+5. Before asserting something did NOT happen, wait for the request that would cause it to finish.
+6. For privacy and security requirements, act like a curious second user: open the first user's URLs, and
+   call the app's API while signed out, and expect to be refused. Signed out means a brand-new context that
+   never signed in: `const anon = await browser.newContext({ baseURL: base }); await anon.request.get(url)`.
+   (`page.request` shares the signed-in page's cookies, so it is NOT signed out.)
+7. A privacy or security requirement covers EVERY route in `api_routes` it is about, including per-item routes
+   (create a record, then use its real id) and every method a user could call (GET, POST, PATCH/PUT, DELETE).
+   One check may cover several routes.
+8. If a requirement can't be checked from outside (needs a real email inbox, a paid API, a long wait), say so.
+9. Budget: about {budget} `try_check` calls. Check several requirements in parallel when you can.
+
+Then return TesterReport: for each requirement, the `probe_id` of the check that best tests it (pass or
+fail) or `cannot_test` with a reason."""
+
+
+class RequirementResult(BaseModel):
+    requirement_id: str
+    probe_id: str | None = Field(default=None, description="The id try_check returned for the check that tests this requirement")
+    cannot_test: str | None = Field(default=None, description="Why this can't be checked from outside, if so")
+
+
+class TesterReport(BaseModel):
+    results: list[RequirementResult]
+
+
+@dataclass
+class Probe:
+    id: str
+    requirement_id: str
+    expectation: str
+    body: str
+    negative: bool
+    outcome: Literal["pass", "fail", "flaky"]
+    error: str = ""
+    variant_body: str = ""
+    variant_outcome: Literal["pass", "fail", "flaky", ""] = ""
+    variant_error: str = ""
+
+
+@dataclass
+class TesterOutcome:
+    frozen: list[dict] = field(default_factory=list)       # {check_id, requirement_id, outcome, expectation}
+    untestable: dict[str, str] = field(default_factory=dict)
+    flaky: list[str] = field(default_factory=list)          # requirement ids
+    unreported: list[str] = field(default_factory=list)     # requirement ids the tester didn't settle
+    probes: list[Probe] = field(default_factory=list)
+
+    def summary(self) -> str:
+        p = sum(1 for f in self.frozen if f["outcome"] == "pass")
+        parts = [f"{len(self.frozen)} check(s) written: {p} pass, {len(self.frozen) - p} fail"]
+        if self.flaky:
+            parts.append(f"{len(self.flaky)} flaky (retried next run)")
+        if self.untestable:
+            parts.append(f"{len(self.untestable)} can't be checked from outside")
+        return " · ".join(parts)
+
+
+def _outcome(runs: list[dict]) -> tuple[str, str]:
+    fails = [bool(r.get("__error")) for r in runs]
+    err = next((r.get("__error", "") for r in runs if r.get("__error")), "")
+    if all(fails):
+        return "fail", err
+    if any(fails):
+        return "flaky", err
+    return "pass", ""
+
+
+def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, env: dict[str, str], settings: Settings,
+                    tracer: Tracer, model: BaseChatModel | None = None, runner=run_browser) -> TesterOutcome:
+    """Check `requirements` against the running test environment and freeze what reproduced."""
+    project = stack.project
+    contract = project.harness / "acceptance" / "contract.json"
+    goal = json.loads(contract.read_text()).get("goal", "") if contract.exists() else ""
+    static, dynamic = discover_routes(project.app)
+    pages = [r for r in static if not r.startswith("/api")]
+    wanted = {e.id for e in requirements}
+    probes: dict[str, Probe] = {}
+    ids, lock = itertools.count(1), threading.Lock()
+    budget = 2 * len(requirements) + 4
+    browsers = threading.Semaphore(2)   # runner has 1 GB: two Chromiums at a time
+
+    def run_once(body: str) -> dict:
+        with browsers:
+            return runner(stack, PROBE_JS % {"body": body}, env=env, helpers=PROBE_PRELUDE + HELPERS_JS, timeout=150)
+
+    def look(route: str, signed_in: bool = True) -> str:
+        """Visible elements of a page: [tag, role, type-or-href, label/text, test id]."""
+        with browsers:
+            out = runner(stack, LOOK_JS % {"route": json.dumps(route), "signed_in": "true" if signed_in else "false"},
+                         env=env, helpers=PROBE_PRELUDE + HELPERS_JS, timeout=120)
+        return json.dumps(out)[:7000]
+
+    def try_check(requirement_id: str, expectation: str, body: str, negative: bool = False, variant_body: str = "") -> str:
+        """Run a check twice (and its variant twice). Returns its id and whether it passed, failed or was flaky."""
+        if requirement_id not in wanted:
+            return f"{requirement_id} is not one of the requirements you were given."
+        with lock:
+            n = next(ids)
+        if n > budget:
+            return "Check budget used up. Return your TesterReport now."
+        bodies = [body, body] + ([variant_body, variant_body] if variant_body.strip() else [])
+        with cf.ThreadPoolExecutor(max_workers=len(bodies)) as pool:
+            runs = list(pool.map(run_once, bodies))
+        outcome, err = _outcome(runs[:2])
+        probe = Probe(f"T{n}", requirement_id, expectation.strip()[:200], body, negative, outcome, err[:600], variant_body)  # type: ignore[arg-type]
+        if variant_body.strip():
+            probe.variant_outcome, probe.variant_error = _outcome(runs[2:])  # type: ignore[assignment]
+        probes[probe.id] = probe
+        tracer.write({"type": "tester_check", "role": "tester", "probe": probe.id, "requirement": requirement_id,
+                      "outcome": outcome, "variant": probe.variant_outcome})
+        text = {"pass": "passed twice", "fail": "FAILED twice (reproduced)", "flaky": "flaky: passed once, failed once"}[outcome]
+        extra = f" Variant: {probe.variant_outcome}." if probe.variant_outcome else ""
+        return f"{probe.id}: {text}.{extra} {err[:500]}".strip()
+
+    tools = [StructuredTool.from_function(look), StructuredTool.from_function(try_check)]
+    m, mw = role_stack("verifier", settings, tracer, model_override=model, trace_role="tester",
+                       model_call_limit=3 * budget + 10, tool_call_limit=4 * budget + 20)
+    agent = create_agent(model=m, tools=tools, middleware=mw, system_prompt=TESTER_PROMPT.replace("{budget}", str(budget)),
+                         response_format=ToolStrategy(TesterReport))
+    api = sorted(r for r in [*static, *dynamic] if r.startswith("/api") and not r.startswith("/api/auth"))
+    brief = {"app": goal, "pages": pages, "pages_needing_ids": [r for r in dynamic if not r.startswith("/api")], "api_routes": api,
+             "requirements": [{"id": e.id, "title": e.title, "statement": e.statement, "category": e.category} for e in requirements]}
+    report: TesterReport = agent.invoke({"messages": [{"role": "user", "content": json.dumps(brief)}]},
+                                        {"recursion_limit": 6 * budget + 40})["structured_response"]
+    return freeze(project.harness, ledger, report, probes, wanted, tracer=tracer)
+
+
+def freeze(harness: Path, ledger: Ledger, report: TesterReport, probes: dict[str, Probe], wanted: set[str],
+           *, tracer: Tracer | None = None) -> TesterOutcome:
+    """Turn reproducible probes into frozen, linked checks. The harness decides what reproduced."""
+    out = TesterOutcome(probes=list(probes.values()))
+    spec_dir, hidden_dir = harness / "acceptance" / "spec", harness / "hidden"
+    spec_dir.mkdir(parents=True, exist_ok=True)
+    taken = [int(m.group(1)) for p in spec_dir.glob("ut-*.spec.ts") if (m := re.match(r"ut-(\d+)\.spec\.ts", p.name))]
+    numbers = itertools.count(max(taken, default=0) + 1)
+    settled: set[str] = set()
+    for r in report.results:
+        if r.requirement_id not in wanted or r.requirement_id in settled:
+            continue
+        if r.cannot_test and not r.probe_id:
+            out.untestable[r.requirement_id] = r.cannot_test[:300]
+            settled.add(r.requirement_id)
+            continue
+        p = probes.get(r.probe_id or "")
+        if p is None or p.requirement_id != r.requirement_id:
+            continue
+        if p.outcome == "flaky":
+            out.flaky.append(r.requirement_id)
+            settled.add(r.requirement_id)
+            continue
+        cid = f"UT-{next(numbers):02d}"
+        (spec_dir / f"{cid.lower()}.spec.ts").write_text(spec_source(cid, p.expectation, p.body, ledger_line(ledger, p.requirement_id)))
+        if p.variant_body.strip() and p.variant_outcome in ("pass", "fail"):
+            hidden_dir.mkdir(parents=True, exist_ok=True)
+            (hidden_dir / f"{cid.lower()}-h1.spec.ts").write_text(
+                spec_source(f"{cid}-h1", f"{p.expectation} (with different data)", p.variant_body, ledger_line(ledger, p.requirement_id)))
+        ledger.link_check(p.requirement_id, cid, negative=p.negative, by="tester")
+        out.frozen.append({"check_id": cid, "requirement_id": p.requirement_id, "outcome": p.outcome, "expectation": p.expectation})
+        settled.add(r.requirement_id)
+    out.unreported = sorted(wanted - settled)
+    if out.frozen:
+        record_hashes(harness)
+    if tracer is not None:
+        tracer.write({"type": "tester_frozen", "role": "tester", "frozen": out.frozen, "untestable": out.untestable,
+                      "flaky": out.flaky, "unreported": out.unreported})
+    return out
+
+
+def ledger_line(ledger: Ledger, entry_id: str) -> str:
+    e = ledger.entries.get(entry_id)
+    return f"{entry_id} {e.title}: {e.statement}" if e else entry_id
+
+
+def spec_source(check_id: str, expectation: str, body: str, requirement: str) -> str:
+    title = re.sub(r"[`\\\"]", "'", expectation)[:140]
+    req = re.sub(r"\*/", "* /", requirement)[:400]
+    return f"""/* Written by the spec-only tester from the approved requirement, run twice against a clean
+   test environment before being frozen. Requirement: {req} */
+{SPEC_PRELUDE}{HELPERS_JS}
+test("[{check_id}] {title}", async ({{ page, context, browser }}) => {{
+  test.setTimeout(90_000);
+  const base = process.env.APP_URL || "http://web:3000";
+  {body}
+}});
+"""

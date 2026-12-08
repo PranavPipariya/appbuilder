@@ -32,7 +32,7 @@ try:
     ids = baseline_specs(proj, ex.probes)
     print("baseline checks:", ids)
     results["baseline recorded before any change"] = len(ids) >= 2
-    runner = VerificationRunner(s, led, workers=1)
+    runner = VerificationRunner(s, led, workers=1, test_env=False)
     rep = runner.run("baseline-unchanged")
     bl = {c.id: c.status for c in rep.checks if c.id.startswith("BL-")}
     print("unchanged app:", bl)

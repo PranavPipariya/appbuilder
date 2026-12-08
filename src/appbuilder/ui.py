@@ -41,7 +41,7 @@ from .redact import REDACTOR
 from .stack import Stack, StackError
 from .supervise import Supervisor
 from .trace import BudgetExceeded, BudgetGuard, Tracer
-from .checks import VerificationRunner
+from .checks import retire_checks, VerificationRunner
 from .verifier import (
     DoneGate,
     Verdict,
@@ -252,7 +252,7 @@ class Session:
         try:
             async with AsyncSqliteSaver.from_conn_string(str(self.project.checkpoint_db)) as cp:
                 runner = VerificationRunner(self.stack, self.ledger, workers=self.settings.playwright_workers,
-                                            hidden=not self.settings.off("hidden_variants"))
+                                            hidden=not self.settings.off("hidden_variants"), test_env=self.settings.test_env)
                 runner.progress = self._verify_progress
                 self.agent = await build_orchestrator(
                     self.project, self.stack, self.supervisor, self.ledger,
@@ -468,6 +468,7 @@ class Session:
                 text = f"{text}\n(The user clarified: {ans})"
         if plan.kind == "correction" and plan.corrected_statement and len(plan.ledger_ids) == 1 and plan.ledger_ids[0] in self.ledger.entries:
             old = self.ledger.correct(plan.ledger_ids[0], plan.corrected_statement, reason=text[:200])
+            retire_checks(self.project.harness, old)
             self.console.print(Text.from_markup(f"[dim]ledger {plan.ledger_ids[0]} corrected; its checks ({', '.join(old) or 'none'}) will be rewritten[/]"))
         self.console.print(Text.from_markup(f"[{ACCENT}]↳[/] {E(plan.echo)}"))
         self.scope_guard.declare(Scope(echo=plan.echo, ledger_ids=plan.ledger_ids, allowed=allowed))

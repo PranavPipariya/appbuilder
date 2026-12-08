@@ -90,6 +90,28 @@ ORCHESTRATOR_IDEMPOTENT_TOOLS = (
 )
 
 
+def spec_tester_prompt() -> str:
+    """The orchestrator prompt for spec-tester mode: no check author before the build; the verifier's run
+    builds a clean test environment and a spec-only tester writes checks for requirements without them."""
+    p = ORCHESTRATOR_PROMPT
+    start, end = p.index("- Delegate to three isolated subagents"), p.index("Build & Verification Loop")
+    p = p[:start] + """- Delegate to two isolated subagents via `task(subagent_type=..., description=...)`:
+  1. `builder` — implements and fixes the full-stack Next.js app under `/app/`, runs schema
+     migrations, installs packages, and ensures typecheck/lint/build/boot pass. You cannot write code.
+  2. `verifier` — builds a clean test environment (production build, fresh database), has a tester that
+     sees only the approved spec write checks for requirements that have none, runs every check there,
+     and returns a structured `Verdict`.
+
+""" + p[end:]
+    p = p.replace("""  1. If any `APPROVED` entries lack checks (see `VERIFICATION GAPS`), call `verifier_author` FIRST.
+  2. Delegate implementation to `builder` immediately.
+  3. Call `verifier`""", """  1. Delegate implementation to `builder` immediately. Requirements without checks are normal before the first
+     verification: the tester writes their checks during it. Don't wait for checks before building.
+  2. Call `verifier`""")
+    p = p.replace("  4. If `Verdict.overall", "  3. If `Verdict.overall")
+    return p
+
+
 class SteeringQueue(AgentMiddleware):
     """Messages typed while a run is in progress, injected at the next safe point (A#7).
 
@@ -225,11 +247,12 @@ async def build_orchestrator(
     return create_deep_agent(
         model=model,
         tools=tools,
-        system_prompt=ORCHESTRATOR_PROMPT.format(profile=profile_line),
+        system_prompt=(spec_tester_prompt() if settings.check_mode == "spec_tester" else ORCHESTRATOR_PROMPT).format(profile=profile_line),
         middleware=orch_mw,
         backend=backend,
         permissions=ORCHESTRATOR_PERMISSIONS,
-        subagents=[builder_bundle.spec, verifier_bundle.author_spec, verifier_bundle.verify_spec],
+        subagents=[builder_bundle.spec, verifier_bundle.verify_spec] if settings.check_mode == "spec_tester"
+        else [builder_bundle.spec, verifier_bundle.author_spec, verifier_bundle.verify_spec],
         checkpointer=checkpointer,
         name="orchestrator",
     )

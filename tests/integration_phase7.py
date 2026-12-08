@@ -38,7 +38,7 @@ test("[AC-01a-h1] the home page has a heading", async ({ page }) => { await page
 test("[AC-01a-h2] a note with an apostrophe in it persists", async ({ page }) => { await page.goto("/"); await expect(page.getByText("O'Brien secret value")).toBeVisible({ timeout: 2000 }); });
 ''')
     record_hashes(p.harness)
-    runner = VerificationRunner(stack, led, workers=1)
+    runner = VerificationRunner(stack, led, workers=1, test_env=False)
     hidden, ok = runner._run_hidden_suite("r1")
     print("hidden:", [(c.id, c.status, c.symptom) for c in hidden])
     results["hidden variants run in their own pass"] = len(hidden) == 2 and not ok

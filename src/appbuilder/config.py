@@ -56,6 +56,11 @@ class Settings(BaseModel):
     question_timeout_s: int | None = 60  # None = off; Plan mode never times out
     playwright_workers: int = 2
     ask_before_commands: bool = False  # True = pause for approval on commands outside the allow-list
+    # How requirements get their checks. "spec_tester": after the build, a tester that sees only the
+    # approved spec checks the app in a clean test environment and freezes what reproduces.
+    # "contract": the original path, checks written before code from the frozen UI contract.
+    check_mode: Literal["spec_tester", "contract"] = "spec_tester"
+    test_env: bool = True  # verify a production build on a fresh database, not the dev server
     explore_after_build: bool = True  # light exploring pass + advisory judge after a verified plan build
     # Phase 11 ablations: turn a component off once to measure what it contributes (brief §9).
     # behavior_test, same_family_judge, ledger_injection, hidden_variants, explorer, decision_report, same_family_verifier

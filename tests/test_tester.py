@@ -1,0 +1,143 @@
+"""The spec-only tester and the clean test environment (no Docker, scripted models)."""
+
+import json
+from types import SimpleNamespace
+
+from appbuilder.checks import VerificationRunner, extract_all_spec_check_ids, verify_hashes
+from appbuilder.config import Settings
+from appbuilder.ledger import Ledger
+from appbuilder.testenv import BASE_URL, TestEnv
+from appbuilder.tester import run_spec_tester, spec_source
+from appbuilder.trace import Tracer
+from appbuilder.verifier import spec_problem
+from appbuilder.workspace import Project
+from fake import ScriptedModel, ai, call
+
+
+def _setup(tmp_path):
+    p = Project.create("tester app", root=tmp_path)
+    led = Ledger(p.harness / "intent")
+    ids = []
+    for title, statement in [("Add a book", "A signed-in user adds a book and it is still listed after reload"),
+                             ("Private list", "Another user can't see my books"),
+                             ("Email digest", "Users get a weekly email digest"),
+                             ("Sort", "Books are sorted newest first")]:
+        i = led.propose(title=title, statement=statement, source="stated", by="intent")
+        led.set_status(i, "approved", by="user")
+        ids.append(i)
+    return p, led, ids
+
+
+def _fake_runner(calls):
+    import threading
+    lock, seen = threading.Lock(), {"flaky": 0}
+
+    def run(stack, body, *, env=None, helpers="", timeout=150):
+        calls.append({"env": env, "helpers": helpers})  # the test issues checks one turn at a time
+        if "getBoundingClientRect" in body:
+            return {"status": 200, "items": [["button", "button", "", "Add book", ""]]}
+        if "APP_BROKEN" in body:
+            return {"__error": "EXPECTATION: book still listed after reload"}
+        if "FLAKY" in body:
+            with lock:
+                seen["flaky"] += 1
+                n = seen["flaky"]
+            return {"__error": "timeout"} if n % 2 else {"ok": True}
+        return {"ok": True}
+    return run
+
+
+def test_tester_freezes_only_what_reproduced_and_links_it(tmp_path):
+    p, led, (add, private, email, sort) = _setup(tmp_path)
+    calls = []
+    model = ScriptedModel(script=[
+        ai("", call("look", route="/", signed_in=True)),
+        ai("", call("try_check", requirement_id=add, expectation="after adding a book and reloading, it is still listed",
+                    body="// APP_BROKEN", variant_body="// a title with an apostrophe")),
+        ai("", call("try_check", requirement_id=private, expectation="a second user can't open my book", body="// ok", negative=True)),
+        ai("", call("try_check", requirement_id=sort, expectation="newest book is first", body="// FLAKY")),
+        ai("", call("try_check", requirement_id="I-99", expectation="not mine", body="// ok")),
+        ai("", call("TesterReport", results=[
+            {"requirement_id": add, "probe_id": "T1"},
+            {"requirement_id": private, "probe_id": "T2"},
+            {"requirement_id": sort, "probe_id": "T3"},
+            {"requirement_id": email, "cannot_test": "needs a real inbox"}])),
+    ])
+    stack = SimpleNamespace(project=p)
+    env = {"APP_URL": BASE_URL, "DB_RO_URL": "postgres://ro@db/check_x"}
+    out = run_spec_tester(stack, led, [led.entries[i] for i in (add, private, email, sort)], env=env, settings=Settings(),
+                          tracer=Tracer(harness_dir=p.harness), model=model, runner=_fake_runner(calls))
+
+    # every browser run went to the clean environment with the tester's own helpers
+    assert calls and all(c["env"] == env and "async function signUp" in c["helpers"] for c in calls)
+    # a failing-twice check is still a real check (the app is wrong); a flaky one is not frozen
+    assert {(f["requirement_id"], f["outcome"]) for f in out.frozen} == {(add, "fail"), (private, "pass")}
+    assert out.flaky == [sort] and out.untestable == {email: "needs a real inbox"}
+    ids = extract_all_spec_check_ids(p.harness / "acceptance")
+    assert set(ids) == {"UT-01", "UT-02"}
+    assert led.entries[add].checks == ["UT-01"] and led.entries[private].negative == ["UT-02"]
+    assert (p.harness / "hidden" / "ut-01-h1.spec.ts").exists()          # the variant ran twice too
+    assert verify_hashes(p.harness).ok                                   # frozen: nobody can edit them unnoticed
+    assert not any("I-99" in json.dumps(f) for f in out.frozen)          # can't attach checks to other entries
+
+
+def test_frozen_spec_is_self_contained_and_passes_the_spec_rules():
+    src = spec_source("UT-03", 'a second user can\'t see "my" list', "await signUp(page, 'owner');", "I-02 Private list: ...")
+    assert '[UT-03] a second user can\'t see \'my\' list' in src           # quotes can't break the title
+    assert 'import { Client as PgClient } from "pg"' in src and "async function signUp" in src
+    assert "test.setTimeout(90_000)" in src and "require(" not in src
+    assert spec_problem(src) is None                                     # no serial mode, no fixed accounts
+
+
+def test_uncovered_skips_untestable_until_the_requirement_changes(tmp_path):
+    p, led, (add, private, email, sort) = _setup(tmp_path)
+    runner = VerificationRunner(SimpleNamespace(project=p), led)
+    (p.harness / "acceptance").mkdir(exist_ok=True)
+    (p.harness / "acceptance" / "spec").mkdir(exist_ok=True)
+    (p.harness / "acceptance" / "spec" / "ut-01.spec.ts").write_text(spec_source("UT-01", "x", "", "x"))
+    led.link_check(add, "UT-01", by="tester")
+    from appbuilder.checks import _statement_key
+    (p.harness / "acceptance" / "untestable.json").write_text(json.dumps({email: _statement_key(led.entries[email])}))
+    assert {e.id for e in runner._uncovered()} == {private, sort}
+    led.correct(email, "Users see a weekly digest page in the app", reason="no inbox")
+    assert {e.id for e in runner._uncovered()} == {private, sort, email}  # reworded: worth testing again
+
+
+def test_test_env_points_everything_at_the_fresh_database():
+    env = TestEnv(SimpleNamespace(name="ab-x", project=None), db_name="check_abc")
+    web = {"Config": {"Env": ["DATABASE_URL=postgres://app:app@db:5432/app", "BETTER_AUTH_SECRET=s", "NODE_ENV=development",
+                              "S3_ENDPOINT=http://s3:8333"]}}
+    e = env._env(web)
+    assert e["DATABASE_URL"].endswith("/check_abc") and e["WORKFLOW_POSTGRES_URL"].endswith("/check_abc")
+    assert e["BETTER_AUTH_URL"] == BASE_URL == e["TRUSTED_ORIGINS"] and "NODE_ENV" not in e
+    assert e["S3_ENDPOINT"] == "http://s3:8333" and e["BETTER_AUTH_SECRET"] == "s"   # kits keep working
+    assert e["AUTH_RATE_LIMIT"] == "off"   # many fresh sign-ups from one runner IP (F41)
+    assert env.runner_env() == {"APP_URL": BASE_URL, "DB_RO_URL": "postgres://verifier_ro:verifier_ro@db:5432/check_abc"}
+    assert env.container == "ab-x-checkweb"
+
+
+def test_correcting_a_requirement_retires_its_tester_checks(tmp_path):
+    from appbuilder.checks import record_hashes, retire_checks
+    p, led, (add, *_rest) = _setup(tmp_path)
+    (p.harness / "acceptance" / "spec").mkdir(parents=True, exist_ok=True)
+    (p.harness / "hidden").mkdir(exist_ok=True)
+    (p.harness / "acceptance" / "spec" / "ut-01.spec.ts").write_text(spec_source("UT-01", "old wording", "", "x"))
+    (p.harness / "hidden" / "ut-01-h1.spec.ts").write_text(spec_source("UT-01-h1", "old wording", "", "x"))
+    led.link_check(add, "UT-01", by="tester")
+    record_hashes(p.harness)
+    old = led.correct(add, "A signed-in user adds a book with a rating", reason="changed")
+    assert retire_checks(p.harness, old) == ["ut-01.spec.ts", "ut-01-h1.spec.ts"]
+    assert "UT-01" not in extract_all_spec_check_ids(p.harness / "acceptance") and verify_hashes(p.harness).ok
+
+
+def test_open_api_sweep_lists_every_signed_out_mutation(tmp_path):
+    from appbuilder.checks import api_mutations
+    api = tmp_path / "src" / "app" / "api"
+    (api / "bookmarks" / "[id]").mkdir(parents=True)
+    (api / "auth" / "[...all]").mkdir(parents=True)
+    (api / "bookmarks" / "route.ts").write_text("export async function GET() {}\nexport async function POST() {}\n")
+    (api / "bookmarks" / "[id]" / "route.ts").write_text("export async function DELETE() {}\nexport const PATCH = async () => {};\n")
+    (api / "auth" / "[...all]" / "route.ts").write_text("export const { GET, POST } = handler;\nexport async function POST() {}\n")
+    calls = api_mutations(tmp_path)
+    fake = "/api/bookmarks/00000000-0000-4000-8000-000000000000"
+    assert sorted(calls) == sorted([("POST", "/api/bookmarks"), ("DELETE", fake), ("PATCH", fake)])   # no GETs, no auth routes

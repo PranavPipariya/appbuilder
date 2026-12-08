@@ -121,10 +121,46 @@ def test_crash_mid_production_is_never_retried_blindly(tmp_path):
     assert j.run(f"prod:fly:{p.head()}", "deploy_production", {}, lambda: "x", reconcile=lambda e: {"url": "found live"}) == {"url": "found live"}
 
 
-def test_preflight_without_tokens_explains(tmp_path):
-    assert VercelTarget({}).preflight().problems == ["no VERCEL_TOKEN in ~/.appbuilder/deploy.env"]
+def test_preflight_without_tokens_explains(tmp_path, monkeypatch):
+    import appbuilder.deploy.targets as targets
+
+    def not_logged_in(*a, **k):
+        raise targets.DeployError("Error: No existing credentials found")
+    monkeypatch.setattr(targets, "_cli", not_logged_in)  # no token and no `vercel login` session
+    problems = VercelTarget({}).preflight().problems
+    assert len(problems) == 1 and "VERCEL_TOKEN" in problems[0] and "vercel login" in problems[0]
+    monkeypatch.setattr(targets, "_cli", lambda *a, **k: "Vercel CLI 46.0.0\nsomeone\n")
+    assert VercelTarget({}).preflight().account == "someone"            # a CLI login is enough
+    monkeypatch.setattr(targets, "_cli", not_logged_in)
     p, led = _project(tmp_path)
     p.update_meta(deploy={"target": "vercel", "domain": None})
     flow = DeployFlow(p, None, led, ask=None, say=lambda m: None, secrets={}, report_loader=lambda: _report(p))
     out = asyncio.run(flow.run())
     assert out.stage == "preflight" and "VERCEL_TOKEN" in out.message and "NEON_API_KEY" in out.message
+
+
+def test_fixed_database_url_deploys_to_production_only_and_claims_the_db(tmp_path, monkeypatch):
+    import appbuilder.deploy.flow as flow_mod
+    monkeypatch.setattr(flow_mod, "HOME", tmp_path)                       # never touch the real ~/.appbuilder
+    p, led = _project(tmp_path)
+    t = FakeTarget()
+    flow, said, asked, migrations, smokes = _flow(p, led, ["vercel", "", "y"], target=t, report=_report(p))
+    flow._neon, flow.secrets = None, {"DATABASE_URL": "postgres://u:pw@ep-x.neon.tech/db"}
+    out = asyncio.run(flow.run())
+    assert out.ok and out.production.url == "https://app.example.test" and out.preview is None
+    assert [c for c in t.calls if c != "provision"] == [("production", "postgres://u:pw@ep-x.neon.tech/db")]  # no preview
+    assert migrations == ["postgres://u:pw@ep-x.neon.tech/db"] and smokes == ["https://app.example.test"]
+    assert "no preview branch" in " ".join(said) and "preview: none" in asked[-1]
+    assert (tmp_path / "deploy-db-owner").read_text() == "shop"
+    # a second app can't take the same database
+    p2 = Project.create("blog", root=tmp_path / "b")
+    flow2, *_ = _flow(p2, Ledger(p2.harness / "intent"), ["vercel", ""], target=FakeTarget(), report=_report(p2))
+    flow2._neon, flow2.secrets = None, {"DATABASE_URL": "postgres://u:pw@ep-x.neon.tech/db"}
+    out2 = asyncio.run(flow2.run())
+    assert not out2.ok and "already belongs to 'shop'" in out2.message
+
+
+def test_pooled_url_is_not_pooled_twice():
+    from appbuilder.deploy.targets import _pooled
+    assert _pooled("postgres://u:p@ep-cool-1.us-east-2.aws.neon.tech/db") == "postgres://u:p@ep-cool-1-pooler.us-east-2.aws.neon.tech/db"
+    assert _pooled("postgres://u:p@ep-cool-1-pooler.us-east-2.aws.neon.tech/db").count("-pooler") == 1

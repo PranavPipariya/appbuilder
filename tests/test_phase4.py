@@ -366,7 +366,7 @@ def test_verifier_author_and_verify_permissions_and_hash_freeze(tmp_path: Path):
     sup = Supervisor(stack, tracer)
     steering = SteeringQueue()
     budget = BudgetGuard(tracer, lambda: 5.0)
-    settings = Settings()
+    settings = Settings(check_mode="contract")  # this test exercises the pre-build author path
 
     # Author subagent: tries forbidden writes (/app, /intent, /acceptance/contract.json, /acceptance/hashes.json,
     # /acceptance/template.spec.ts), then writes a valid spec, links check, and returns AuthoringResult.

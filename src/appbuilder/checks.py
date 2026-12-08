@@ -38,7 +38,7 @@ HASHES_FILENAME = "hashes.json"
 CONTRACT_FILENAME = "contract.json"
 TEMPLATE_SPEC_NAME = "template.spec.ts"
 
-CHECK_ID_RE = re.compile(r"\b((?:AC|I|BL|EX)-\d+[a-z]?(?:-[a-z0-9]+)?)\b")
+CHECK_ID_RE = re.compile(r"\b((?:AC|I|BL|EX|UT)-\d+[a-z]?(?:-[a-z0-9]+)?)\b")
 _TEST_CALL_RE = re.compile(r"""\btest(?:\.(?:only|skip|fixme))?\s*\(\s*(['"`])(.*?)\1""", re.DOTALL)
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
@@ -834,16 +834,86 @@ def parse_playwright_report(
 
 # ------------------------------------------------------------------ VerificationRunner
 
+def retire_checks(harness_dir: Path, check_ids: list[str]) -> list[str]:
+    """Remove the spec files of tester checks that were detached from a corrected requirement, so the
+    suite stops testing the old wording; re-freeze the manifest. Hand-authored AC files are shared
+    between checks and stay (the gate ignores checks no requirement links to)."""
+    removed: list[str] = []
+    for cid in check_ids:
+        if not cid.startswith("UT-"):
+            continue
+        for f in (harness_dir / "acceptance" / "spec" / f"{cid.lower()}.spec.ts", harness_dir / "hidden" / f"{cid.lower()}-h1.spec.ts"):
+            if f.is_file():
+                f.unlink()
+                removed.append(f.name)
+    if removed:
+        record_hashes(harness_dir)
+    return removed
+
+
+_METHOD_RE = re.compile(r"export\s+(?:async\s+)?(?:function\s+|const\s+)(GET|POST|PUT|PATCH|DELETE)\b")
+_PUBLIC_WORDS = re.compile(r"\b(without signing in|without an account|signed[- ]out|anonymous(ly)?|public(ly)?|anyone can)\b", re.I)
+
+
+def api_mutations(app_dir: Path) -> list[tuple[str, str]]:
+    """(method, path) for every mutating handler under src/app/api, auth routes excluded. Dynamic
+    segments become a random id: a signed-out call with a made-up id must never succeed."""
+    root = app_dir / "src" / "app"
+    out: list[tuple[str, str]] = []
+    for f in sorted((root / "api").rglob("route.ts")) if (root / "api").exists() else []:
+        parts = [p for p in f.parent.relative_to(root).parts if not (p.startswith("(") and p.endswith(")"))]
+        if len(parts) > 1 and parts[1] == "auth":
+            continue
+        path = "/" + "/".join("00000000-0000-4000-8000-000000000000" if p.startswith("[") else p for p in parts)
+        for m in sorted(set(_METHOD_RE.findall(f.read_text(errors="replace"))) - {"GET"}):
+            out.append((m, path))
+    return out
+
+
+_OPEN_API_JS = r"""
+const calls = JSON.parse(process.argv[1]);
+(async () => {
+  const out = [];
+  for (const [method, path] of calls) {
+    try {
+      const r = await fetch(process.env.APP_URL + path, { method, headers: { "content-type": "application/json" },
+        body: "{}", redirect: "manual", signal: AbortSignal.timeout(20000) });
+      out.push([method, path, r.status]);
+    } catch (e) { out.push([method, path, String(e).slice(0, 80)]); }
+  }
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+def _statement_key(entry) -> str:
+    return hashlib.sha256(entry.statement.encode()).hexdigest()[:16]
+
+
+def _load_untestable(harness: Path) -> dict[str, str]:
+    p = harness / "acceptance" / "untestable.json"
+    try:
+        return json.loads(p.read_text()) if p.is_file() else {}
+    except json.JSONDecodeError:
+        return {}
+
+
 class VerificationRunner:
     """Executes the full deterministic verification pipeline against a project's Docker stack."""
 
-    def __init__(self, stack: Stack, ledger: Ledger, *, workers: int = 2, hidden: bool = True) -> None:
+    def __init__(self, stack: Stack, ledger: Ledger, *, workers: int = 2, hidden: bool = True, test_env: bool = True) -> None:
         self.hidden = hidden
+        self.test_env = test_env            # build + check a clean production copy instead of the dev server
+        self.tester = None                  # (TestEnv, [Entry], run_id) -> TesterOutcome; set by the verifier wiring
+        self._runner_env: dict[str, str] = {}
         self.progress = lambda layer, status, note="": None  # the UI hooks in here to show layers ticking off
         self.stack = stack
         self.project = stack.project
         self.ledger = ledger
         self.workers = max(1, min(int(workers), 2))
+
+    def _env_args(self) -> list[str]:
+        return [a for k, v in self._runner_env.items() for a in ("-e", f"{k}={v}")]
 
     # -- static layer
     def _run_in_web(self, command: str, log_file: Path, log_ref: str, *, timeout: int = 240) -> LayerResult:
@@ -854,13 +924,18 @@ class VerificationRunner:
         )
         raw = REDACTOR.text(p.stdout + p.stderr)
         log_file.write_text(f"$ {command}\n{raw}")
+        if p.returncode == 137:
+            # Killed for memory: tsc next to the dev server can exceed the web container's limit. Rerun it
+            # alone in a one-off container instead of reporting a type error that isn't there.
+            return self._run_next_build_oneoff(log_file, log_ref, command=command, label=command)
         if p.returncode == 0:
             return LayerResult(ok=True, summary="clean", log_path=log_ref)
         shaped = shape(raw, p.returncode, log_ref, limit=600)
         first = " | ".join(l.strip() for l in shaped.splitlines()[:4] if l.strip())
         return LayerResult(ok=False, summary=first[:280], log_path=log_ref)
 
-    def _run_next_build_oneoff(self, log_file: Path, log_ref: str, *, timeout: int = 300) -> LayerResult:
+    def _run_next_build_oneoff(self, log_file: Path, log_ref: str, *, timeout: int = 300, command: str = "pnpm build",
+                               label: str = "next build") -> LayerResult:
         """Run `next build` in a one-off container beside the dev server (Phase 0 F15).
 
         Mounts an anonymous `/app/.next` volume so the dev server's `next_cache` is never
@@ -901,7 +976,7 @@ class VerificationRunner:
             "-e", "NEXT_TELEMETRY_DISABLED=1",
             "-e", "CI=true",
             image,
-            "pnpm", "build",
+            "sh", "-c", command,
         ]
         try:
             p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=clean_env())
@@ -915,9 +990,9 @@ class VerificationRunner:
         finally:
             _run(["docker", "rm", "-f", "-v", build_name], check=False, timeout=30)
 
-        log_file.write_text(f"$ docker run (one-off) pnpm build\n{raw}")
+        log_file.write_text(f"$ docker run (one-off) {command}\n{raw}")
         if code == 0:
-            return LayerResult(ok=True, summary="next build clean (one-off container)", log_path=log_ref)
+            return LayerResult(ok=True, summary=f"{label} clean (one-off container)", log_path=log_ref)
         shaped = shape(raw, code, log_ref, limit=600)
         first = " | ".join(l.strip() for l in shaped.splitlines()[:4] if l.strip())
         return LayerResult(ok=False, summary=first[:280], log_path=log_ref)
@@ -982,7 +1057,7 @@ class VerificationRunner:
         probe_host.write_text(_RUNTIME_PROBE_MJS)
         _run(["docker", "cp", str(probe_host), f"{runner_c}:/runner/runtime_probe.mjs"], check=False, timeout=30)
         p = _run(
-            ["docker", "exec", "-w", "/runner", runner_c, "node", "/runner/runtime_probe.mjs", json.dumps(page_routes)],
+            ["docker", "exec", *self._env_args(), "-w", "/runner", runner_c, "node", "/runner/runtime_probe.mjs", json.dumps(page_routes)],
             check=False,
             timeout=240,
         )
@@ -1001,6 +1076,23 @@ class VerificationRunner:
             }
         write_json(verify_dir / "runtime_probe.json", data)
         return data
+
+    def _run_open_api_sweep(self) -> tuple[list[str], list[str]]:
+        """Signed-out mutations must not succeed. Returns (blocking findings, notes). A 2xx is only a note
+        when an approved requirement explicitly allows signed-out use."""
+        calls = api_mutations(self.project.app)
+        if not calls:
+            return [], []
+        p = _run(["docker", "exec", *self._env_args(), self.stack.container("runner"), "node", "-e", _OPEN_API_JS, json.dumps(calls)],
+                 check=False, timeout=240)
+        try:
+            results = json.loads((p.stdout or "").strip().splitlines()[-1])
+        except (json.JSONDecodeError, IndexError):
+            return [], [f"open-API sweep could not run: {REDACTOR.text((p.stderr or p.stdout or '')[-200:])}"]
+        allowed = any(_PUBLIC_WORDS.search(e.statement) for e in self.ledger.by_status("approved", "done"))
+        bad = [f"signed-out {m} {path} answered {code}: anyone can call it without signing in"
+               for m, path, code in results if isinstance(code, int) and 200 <= code < 300]
+        return ([], bad) if allowed else (bad, [])
 
     # -- Playwright visible regression suite
     def _run_playwright_suite(
@@ -1024,7 +1116,7 @@ class VerificationRunner:
 
         p = _run(
             [
-                "docker", "exec", "-w", "/runner",
+                "docker", "exec", "-w", "/runner", *self._env_args(),
                 "-e", f"PW_WORKERS={self.workers}",
                 runner_c, "npx", "playwright", "test",
             ],
@@ -1069,7 +1161,7 @@ class VerificationRunner:
         _run(["docker", "exec", runner_c, "sh", "-c", "rm -rf /runner/checks /runner/results && mkdir -p /runner/checks /runner/results"], check=True, timeout=30)
         for spec in specs:
             _run(["docker", "cp", str(spec), f"{runner_c}:/runner/checks/{spec.name}"], check=True, timeout=30)
-        p = _run(["docker", "exec", "-w", "/runner", "-e", f"PW_WORKERS={self.workers}", runner_c, "npx", "playwright", "test"],
+        p = _run(["docker", "exec", "-w", "/runner", *self._env_args(), "-e", f"PW_WORKERS={self.workers}", runner_c, "npx", "playwright", "test"],
                  check=False, timeout=480)
         out_dir = hid_dir / "runs" / run_id
         if out_dir.exists():
@@ -1100,12 +1192,68 @@ class VerificationRunner:
         # 1. Hash verification
         hres = verify_hashes(self.project.harness)
 
-        # 2. Static layer
-        static: dict[str, LayerResult] = {}
+        # 2. Static layer (the build step stands up the clean test environment)
         steps = (("typecheck", lambda: self._run_in_web("pnpm typecheck", verify_dir / "typecheck.log", f"{ev_virtual}/typecheck.log")),
                  ("lint", lambda: self._run_in_web("pnpm lint", verify_dir / "lint.log", f"{ev_virtual}/lint.log")),
                  ("migrations", lambda: self._run_migration_check(verify_dir / "migrations.log", f"{ev_virtual}/migrations.log")),
-                 ("build", lambda: self._run_next_build_oneoff(verify_dir / "next-build.log", f"{ev_virtual}/next-build.log")))
+                 ("build", lambda: self._build_step(verify_dir, ev_virtual)))
+        self._env = None
+        self._runner_env = {}
+        try:
+            return self._run_rest(run_id, t0, verify_dir, ev_virtual, hres, steps)
+        finally:
+            if self._env is not None:
+                self._env.down()
+            self._runner_env = {}
+
+    def _build_step(self, verify_dir: Path, ev_virtual: str) -> LayerResult:
+        if not self.test_env:
+            return self._run_next_build_oneoff(verify_dir / "next-build.log", f"{ev_virtual}/next-build.log")
+        from .testenv import TestEnv
+        self._env = TestEnv(self.stack)
+        res = self._env.up(verify_dir / "test-env.log", f"{ev_virtual}/test-env.log")
+        if res.ok:
+            self._runner_env = self._env.runner_env()
+        return LayerResult(ok=res.ok, summary=res.summary, log_path=res.log_path)
+
+    def _uncovered(self) -> list:
+        """Approved requirements with no linked check present in the specs, minus ones already judged
+        untestable for their current wording."""
+        spec_ids = set(extract_all_spec_check_ids(self.project.harness / "acceptance"))
+        skip = _load_untestable(self.project.harness)
+        return [e for e in self.ledger.by_status("approved", "done")
+                if not any(c in spec_ids for c in e.checks) and skip.get(e.id) != _statement_key(e)]
+
+    def _run_tester(self, run_id: str) -> bool:
+        """Returns True when the tester ran (and may have frozen checks)."""
+        reqs = self._uncovered()
+        if not (self.tester and self._env is not None and self._runner_env and reqs):
+            return False
+        self.progress("tester", "run", f"{len(reqs)} requirement(s)")
+        try:
+            outcome = self.tester(self._env, reqs, run_id)
+        except Exception as e:  # a tester crash must not hide the rest of the verdict
+            self.progress("tester", "fail", f"{type(e).__name__}: {str(e)[:60]}")
+            return False
+        for f in outcome.frozen:
+            self.progress("check", "ok" if f["outcome"] == "pass" else "fail", f"{f['requirement_id']} {f['expectation'][:70]}")
+        if outcome.untestable:
+            skip = _load_untestable(self.project.harness)
+            for eid, reason in outcome.untestable.items():
+                e = self.ledger.entries.get(eid)
+                if e is None:
+                    continue
+                skip[eid] = _statement_key(e)
+                self.ledger.flag_conflict(eid, f"The tester can't check this from the running app: {reason}", by="tester")
+            write_json(self.project.harness / "acceptance" / "untestable.json", skip)
+        write_json(self.project.harness / "runs" / run_id / "tester.json", {
+            "frozen": outcome.frozen, "untestable": outcome.untestable, "flaky": outcome.flaky,
+            "unreported": outcome.unreported, "probes": [p.__dict__ for p in outcome.probes]})
+        self.progress("tester", "ok", outcome.summary())
+        return True
+
+    def _run_rest(self, run_id: str, t0: float, verify_dir: Path, ev_virtual: str, hres, steps) -> RunReport:
+        static: dict[str, LayerResult] = {}
         for name, fn in steps:
             self.progress(name, "run")
             static[name] = fn()
@@ -1133,6 +1281,14 @@ class VerificationRunner:
             url_secret_leaks = [REDACTOR.text(x) for x in probe.get("url_secret_leaks") or []]
             potemkin_findings = [REDACTOR.text(x) for x in probe.get("potemkin_findings") or []]
 
+        if boot.healthy:
+            self.progress("open-api", "run")
+            open_api, open_api_notes = self._run_open_api_sweep()
+            potemkin_findings += open_api
+            for n in open_api_notes:
+                self.progress("open-api", "ok", n[:90])
+            self.progress("open-api", "ok" if not open_api else "fail", "" if not open_api else f"{len(open_api)} open route(s)")
+
         boot_ok = (
             boot.ok
             and not console_errors
@@ -1144,6 +1300,12 @@ class VerificationRunner:
         if boot.healthy and page_routes:
             n_runtime = len(console_errors) + len(page_errors) + len(failed_requests) + len(url_secret_leaks)
             self.progress("runtime", "ok" if n_runtime == 0 else "fail", "" if n_runtime == 0 else f"{n_runtime} problem(s)")
+
+        # 4a. Spec-only tester writes checks for requirements that have none (clean env only). It freezes
+        # new checks into the manifest, so verify hashes again afterwards (the first run has no manifest
+        # until the tester writes one).
+        if self._run_tester(run_id):
+            hres = verify_hashes(self.project.harness)
 
         # 4. End-to-end + Data round-trip + Negative + Full Regression Playwright suite
         checks: list[CheckResult] = []

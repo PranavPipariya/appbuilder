@@ -18,6 +18,7 @@ import json
 import re
 import subprocess
 import time
+import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -30,7 +31,7 @@ from ..redact import _PATTERNS
 from ..stack import Stack
 from ..workspace import Project
 from .journal import Journal
-from .targets import DeployError, DeployTarget, Env, Neon, deploy_secrets, make_target
+from .targets import HOME, DeployError, DeployTarget, Env, Neon, deploy_secrets, make_target
 
 Ask = Callable[[str], Awaitable[str]]
 Say = Callable[[str], None]
@@ -137,6 +138,17 @@ class DeployOutcome:
     production: Env | None = None
 
 
+def vercel_protected(url: str) -> bool:
+    """True when a Vercel deployment answers with its login wall (401 from Vercel's edge)."""
+    try:
+        with urllib.request.urlopen(url, timeout=20):
+            return False
+    except urllib.error.HTTPError as e:
+        return e.code == 401 and "vercel" in (e.headers.get("server", "") + e.headers.get("x-vercel-id", "") + url).lower()
+    except Exception:
+        return False
+
+
 class DeployFlow:
     def __init__(self, project: Project, stack: Stack, ledger: Ledger, *, ask: Ask, say: Say,
                  secrets: dict[str, str] | None = None, target: DeployTarget | None = None, neon: Neon | None = None,
@@ -183,10 +195,13 @@ class DeployFlow:
         target = self._target or make_target(meta["target"], self.secrets)
         pre = await asyncio.to_thread(target.preflight)
         problems = list(pre.problems)
-        if not self.secrets.get("NEON_API_KEY") and self._neon is None:
-            problems.append("no NEON_API_KEY in ~/.appbuilder/deploy.env")
+        fixed_db = self.secrets.get("DATABASE_URL") if not self.secrets.get("NEON_API_KEY") and self._neon is None else None
+        if not self.secrets.get("NEON_API_KEY") and self._neon is None and not fixed_db:
+            problems.append("no NEON_API_KEY (or DATABASE_URL) in ~/.appbuilder/deploy.env")
         if problems:
             return DeployOutcome(False, "preflight", "Can't deploy yet: " + "; ".join(problems))
+        if fixed_db:
+            return await self._run_fixed_db(target, meta, fixed_db)
         neon = self._neon or Neon(self.secrets["NEON_API_KEY"])
 
         gate = await asyncio.to_thread(predeploy_gate, self.project, self.report_loader())
@@ -195,8 +210,10 @@ class DeployFlow:
         sha = self.project.head()
         j = self.journal
 
-        db = await asyncio.to_thread(j.run, "neon:project", "provision_db", {"name": self.project.slug},
-                                     lambda: neon.create_project(self.project.slug))
+        existing = self.secrets.get("NEON_PROJECT_ID")
+        db = await asyncio.to_thread(j.run, "neon:project", "provision_db", {"name": self.project.slug, "existing": existing or ""},
+                                     (lambda: neon.app_branch(existing, self.project.slug)) if existing
+                                     else (lambda: neon.create_project(self.project.slug)))
         await asyncio.to_thread(j.run, f"provision:{target.name}", "provision", {}, lambda: target.provision(self.project))
 
         dry = await asyncio.to_thread(j.run, f"neon:dry:{sha}", "create_branch", {"name": f"migrate-{sha[:7]}"},
@@ -219,15 +236,23 @@ class DeployFlow:
         preview = Env(**pv)
         ok, summary = await asyncio.to_thread(self.smoke_fn, self.stack, preview.url)
         await asyncio.to_thread(self.cleanup_fn, pv_db["uri"])
-        self.say(f"{'✓' if ok else '✗'} preview {preview.url} · {summary}")
+        protected = not ok and target.name == "vercel" and await asyncio.to_thread(vercel_protected, preview.url)
+        if protected:
+            # Vercel's default Deployment Protection puts previews behind a Vercel login. Say so; don't
+            # pretend the preview passed. The production URL is public and gets smoke-tested after approval.
+            self.say(f"◐ preview {preview.url} is behind Vercel's login (Deployment Protection), so it can't be "
+                     "smoke-tested from here. The same commit passed in the clean local production build; "
+                     "production will be smoke-tested right after you approve.")
+        else:
+            self.say(f"{'✓' if ok else '✗'} preview {preview.url} · {summary}")
 
         names = ", ".join(["DATABASE_URL", *self.project.secrets()])
         migrations = sorted(p.name for p in (self.project.app / "drizzle").glob("*.sql"))
         answer = (await self.ask(
             f"Deploy to production on {target.name}? env vars: {names} (values never shown) · database: apply "
             f"{len(migrations)} migration file(s) to the production branch · irreversible: production data changes · "
-            f"preview verdict: {'PASS' if ok else 'FAIL'}. [y/N]")).strip().lower()
-        if not ok or not answer.startswith("y"):
+            f"preview verdict: {'PASS' if ok else 'NOT SMOKE-TESTED (Vercel login)' if protected else 'FAIL'}. [y/N]")).strip().lower()
+        if (not ok and not protected) or not answer.startswith("y"):
             await self._teardown(j, target, preview, preview_key, neon, db, pv_db)
             return DeployOutcome(False, "approval", "Not deployed to production." + ("" if ok else " The preview smoke test failed."), preview=preview)
 
@@ -244,6 +269,46 @@ class DeployFlow:
             await self._domain(target, prod, meta["domain"])
         return DeployOutcome(ok, "production", f"Live at {prod.url}" if ok else f"Deployed, but the production smoke test failed: {summary}",
                              preview=preview, production=prod)
+
+    async def _run_fixed_db(self, target, meta: dict, db_url: str) -> DeployOutcome:
+        """One database URL and no Neon API key: no throwaway or preview branches are possible. The
+        migration dry-run already passed on a fresh database during verification; previews are skipped;
+        production gets the migrations after your approval. The URL belongs to one app only."""
+        owner_file = HOME / "deploy-db-owner"
+        owner = owner_file.read_text().strip() if owner_file.exists() else ""
+        if owner and owner != self.project.slug:
+            return DeployOutcome(False, "preflight", f"DATABASE_URL in ~/.appbuilder/deploy.env already belongs to '{owner}'. "
+                                 "Two apps on one database would clash. Add NEON_API_KEY (each app gets its own branch) "
+                                 "or a different DATABASE_URL for this app.")
+        gate = await asyncio.to_thread(predeploy_gate, self.project, self.report_loader())
+        if not gate.ok:
+            return DeployOutcome(False, "gate", "Pre-deploy gate failed: " + "; ".join(gate.problems))
+        sha, j = self.project.head(), self.journal
+        self.say("✓ pre-deploy gate: verified at HEAD, security checks green, no committed secrets; migrations already "
+                 "ran clean on a fresh database during verification")
+        self.say("◐ no NEON_API_KEY, so no preview branch: this deploys straight to production on your DATABASE_URL, "
+                 "after you approve")
+        await asyncio.to_thread(j.run, f"provision:{target.name}", "provision", {}, lambda: target.provision(self.project))
+        names = ", ".join(["DATABASE_URL", *self.project.secrets()])
+        migrations = sorted(p.name for p in (self.project.app / "drizzle").glob("*.sql"))
+        answer = (await self.ask(
+            f"Deploy to production on {target.name}? env vars: {names} (values never shown) · database: your DATABASE_URL, "
+            f"{len(migrations)} migration file(s) applied first · irreversible: production data changes · "
+            f"preview: none (no Neon API key). [y/N]")).strip().lower()
+        if not answer.startswith("y"):
+            return DeployOutcome(False, "approval", "Not deployed.")
+        owner_file.write_text(self.project.slug)
+        await asyncio.to_thread(j.run, f"migrate:prod:{sha}", "migrate", {"sha": sha}, lambda: self.migrate_fn(self.stack, db_url))
+        pr = await asyncio.to_thread(j.run, f"prod:{target.name}:{sha}", "deploy_production", {"sha": sha},
+                                     lambda: target.deploy_production(self.project, sha, db_url).__dict__)
+        prod = Env(**pr)
+        ok, summary = await asyncio.to_thread(self.smoke_fn, self.stack, prod.url)
+        await asyncio.to_thread(self.cleanup_fn, db_url)
+        self.say(f"{'✓' if ok else '✗'} production {prod.url} · {summary}")
+        if meta.get("domain") and ok:
+            await self._domain(target, prod, meta["domain"])
+        return DeployOutcome(ok, "production", f"Live at {prod.url}" if ok else f"Deployed, but the production smoke test failed: {summary}",
+                             production=prod)
 
     async def _teardown(self, j: Journal, target, preview: Env, preview_key: str, neon: Neon, db: dict, pv_db: dict) -> None:
         await asyncio.to_thread(j.run, f"teardown:{preview_key}", "teardown_preview", {"preview_key": preview_key},

@@ -30,7 +30,7 @@ DEPLOY_ENV = HOME / "deploy.env"
 
 def deploy_secrets() -> dict[str, str]:
     vals = {k: v for k, v in (dotenv_values(DEPLOY_ENV) if DEPLOY_ENV.exists() else {}).items() if v}
-    for k in ("FLY_API_TOKEN", "VERCEL_TOKEN", "NEON_API_KEY"):
+    for k in ("FLY_API_TOKEN", "VERCEL_TOKEN", "NEON_API_KEY", "NEON_PROJECT_ID"):
         if os.environ.get(k):
             vals[k] = os.environ[k]
     for k, v in vals.items():
@@ -95,6 +95,17 @@ class Neon:
     def delete_branch(self, project_id: str, branch_id: str) -> None:
         self._req("DELETE", f"/projects/{project_id}/branches/{branch_id}")
 
+    def app_branch(self, project_id: str, app: str) -> dict:
+        """Use an existing Neon project: each app gets its own branch (`app-<slug>`) as its production
+        database; previews and migration dry-runs branch from it."""
+        name = f"app-{app}"
+        b = self.find_branch(project_id, name)
+        if b is None:
+            made = self.create_branch(project_id, name)
+            return {"project_id": project_id, "branch_id": made["branch_id"], "uri": made["uri"]}
+        d = self._req("GET", f"/projects/{project_id}/connection_uri?branch_id={b['id']}&database_name=neondb&role_name=neondb_owner")
+        return {"project_id": project_id, "branch_id": b["id"], "uri": d["uri"]}
+
     def find_branch(self, project_id: str, name: str) -> dict | None:
         d = self._req("GET", f"/projects/{project_id}/branches")
         return next((b for b in d.get("branches", []) if b.get("name") == name), None)
@@ -102,6 +113,8 @@ class Neon:
 
 def _pooled(uri: str) -> str:
     # Neon's pooled endpoint is the same host with -pooler after the endpoint id.
+    if "-pooler." in uri:
+        return uri
     return re.sub(r"@(ep-[^.]+)\.", r"@\1-pooler.", uri, count=1)
 
 
@@ -128,13 +141,13 @@ class VercelTarget:
         self.env = clean_env(VERCEL_TOKEN=self.token) if self.token else clean_env()
 
     def preflight(self) -> Preflight:
-        if not self.token:
-            return Preflight(ok=False, problems=["no VERCEL_TOKEN in ~/.appbuilder/deploy.env"])
+        # A VERCEL_TOKEN in deploy.env wins; otherwise the user's own `vercel login` session works too.
         try:
             who = _cli(["vercel", "whoami"], env=self.env, timeout=60).strip().splitlines()[-1]
             return Preflight(ok=True, account=who)
         except (DeployError, FileNotFoundError) as e:
-            return Preflight(ok=False, problems=[str(e)])
+            hint = "" if self.token else " (no VERCEL_TOKEN in ~/.appbuilder/deploy.env and no `vercel login` session)"
+            return Preflight(ok=False, problems=[f"{e}{hint}"])
 
     def provision(self, project: Project) -> dict:
         _cli(["vercel", "link", "--yes", "--project", project.slug], env=self.env, cwd=project.app)

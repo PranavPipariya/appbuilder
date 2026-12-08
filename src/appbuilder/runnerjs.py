@@ -31,8 +31,9 @@ async function signUp(page) {
 """
 
 
-def run_node(stack: Stack, script: str, *, timeout: int = 180) -> tuple[int, str]:
-    """Copy a CommonJS script into the runner and execute it from /runner (so node_modules resolve)."""
+def run_node(stack: Stack, script: str, *, timeout: int = 180, env: dict[str, str] | None = None) -> tuple[int, str]:
+    """Copy a CommonJS script into the runner and execute it from /runner (so node_modules resolve).
+    `env` overrides the runner's APP_URL / DB_RO_URL, e.g. to point at a clean test environment."""
     runner = stack.container("runner")
     name = f"probe-{uuid.uuid4().hex[:8]}.cjs"
     with tempfile.NamedTemporaryFile("w", suffix=".cjs", delete=False) as f:
@@ -40,18 +41,19 @@ def run_node(stack: Stack, script: str, *, timeout: int = 180) -> tuple[int, str
         local = f.name
     try:
         _run(["docker", "cp", local, f"{runner}:/runner/{name}"], check=True, timeout=30)
-        p = _run(["docker", "exec", "-w", "/runner", runner, "node", name], check=False, timeout=timeout)
+        env_args = [a for k, v in (env or {}).items() for a in ("-e", f"{k}={v}")]
+        p = _run(["docker", "exec", *env_args, "-w", "/runner", runner, "node", name], check=False, timeout=timeout)
         _run(["docker", "exec", runner, "rm", "-f", f"/runner/{name}"], check=False, timeout=30)
         return p.returncode, REDACTOR.text((p.stdout or "") + (p.stderr or ""))
     finally:
         Path(local).unlink(missing_ok=True)
 
 
-def browser_script(body: str) -> str:
+def browser_script(body: str, helpers: str = SIGNUP_JS) -> str:
     """Wrap an async body that receives (page, context, browser, signUp, base) in a launch/teardown harness."""
     return f"""
 const {{ chromium }} = require("@playwright/test");
-{SIGNUP_JS}
+{helpers}
 (async () => {{
   const base = process.env.APP_URL || "http://web:3000";
   const browser = await chromium.launch();
@@ -73,8 +75,9 @@ const {{ chromium }} = require("@playwright/test");
 """
 
 
-def run_browser(stack: Stack, body: str, *, timeout: int = 180) -> dict:
-    code, out = run_node(stack, browser_script(body), timeout=timeout)
+def run_browser(stack: Stack, body: str, *, timeout: int = 180, env: dict[str, str] | None = None,
+                helpers: str = SIGNUP_JS) -> dict:
+    code, out = run_node(stack, browser_script(body, helpers), timeout=timeout, env=env)
     for line in reversed(out.splitlines()):
         if line.startswith("__RESULT__"):
             try:

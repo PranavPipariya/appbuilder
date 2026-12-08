@@ -926,6 +926,13 @@ def build_verifier_subagents(
     """Assemble `verifier_author` (pre-build) and `verifier` (post-build) subagents + `DoneGate`."""
     backend = _make_verifier_backend(project)
     v_runner = runner or VerificationRunner(stack, ledger, workers=settings.playwright_workers, hidden=not settings.off("hidden_variants"))
+    if settings.check_mode == "spec_tester" and getattr(v_runner, "tester", 0) is None:
+        from .tester import run_spec_tester
+
+        def _tester(env, requirements, run_id):
+            return run_spec_tester(stack, ledger, requirements, env=env.runner_env(), settings=settings, tracer=tracer,
+                                   model=verifier_model)
+        v_runner.tester = _tester
 
     # ---- 1. Pre-build check authoring subagent (`verifier_author`)
     author_model, author_role_mw = role_stack(

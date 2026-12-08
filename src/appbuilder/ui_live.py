@@ -258,7 +258,7 @@ def render_panel(st: LiveState, *, project: str, cost_turn: float, cost_project:
         if st.verify_layers and st.step == "verify":     # each layer is already a line in the story; just count
             ok = sum(1 for _, s in st.verify_layers if s == "ok")
             bad = sum(1 for _, s in st.verify_layers if s == "fail")
-            bits.append((f"layers {ok}/9 ✓" + (f" · {bad} ✗" if bad else ""), BAD if bad else OK))
+            bits.append((f"{ok} layers ✓" + (f" · {bad} ✗" if bad else ""), BAD if bad else OK))
         if st.checks:
             p, t = st.checks
             bits.append((f"checks {p}/{t}", OK if p == t and t else WARN))
@@ -389,8 +389,15 @@ class Story:
     def verify_layer(self, layer: str, status: str, note: str = "") -> None:
         st = self.st
         st.enter("verify")
+        if layer == "check":   # one requirement's freshly written check: a story line, not a layer
+            line = Text(f"    {'✓' if status == 'ok' else '✗'} ", style=OK if status == "ok" else BAD)
+            line.append(note, style="" if status == "ok" else MUTED)
+            self.c.print(line, no_wrap=True, overflow="ellipsis")
+            return
         st.who, st.activity = "Verifier", {"typecheck": "type-checking", "lint": "linting", "migrations": "dry-running migrations",
-                                          "build": "running a production build", "boot": "checking every page loads",
+                                          "build": "building a clean copy on a fresh database",
+                                          "tester": "checking your spec like a user would", "boot": "checking every page loads",
+                                          "open-api": "trying every API change while signed out",
                                           "runtime": "watching for console errors and failed requests",
                                           "e2e": "running the browser checks", "hidden": "running the hidden variants",
                                           "stubs": "scanning for stubs and fake data"}.get(layer, layer)
@@ -398,7 +405,8 @@ class Story:
         if status in ("ok", "fail"):
             line = Text(f"  {'✓' if status == 'ok' else '✗'} ", style=OK if status == "ok" else BAD)
             line.append({"e2e": "browser checks", "hidden": "hidden variants", "stubs": "stub scan", "boot": "every page loads",
-                         "runtime": "no console errors"}.get(layer, layer))
+                         "runtime": "no console errors", "build": "clean production build", "tester": "spec checks written",
+                         "open-api": "API refuses signed-out changes"}.get(layer, layer))
             if note:
                 line.append(f"  {note}", style=MUTED)
             self.c.print(line, no_wrap=True, overflow="ellipsis")

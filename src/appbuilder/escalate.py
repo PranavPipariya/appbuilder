@@ -18,6 +18,7 @@ from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import HumanMessage, ToolMessage
 from langgraph.types import interrupt
 
+from .checks import retire_checks
 from .ledger import Ledger
 from .workspace import Project
 
@@ -83,12 +84,14 @@ class Escalation(AgentMiddleware):
         action = answer.get("action") if isinstance(answer, dict) else "keep"
         self.events.append({**payload, "action": action})
         if action == "change" and lid and isinstance(answer, dict) and answer.get("statement"):
-            self.ledger.correct(lid, answer["statement"], reason=f"changed after escalation ({payload['reason']})")
+            old = self.ledger.correct(lid, answer["statement"], reason=f"changed after escalation ({payload['reason']})")
+            retire_checks(self.project.harness, old)
             if self.ledger.entries[lid].conflicts:
                 self.ledger.resolve_conflicts(lid, "requirement changed by the user")
             self.reset()
-            return (f"[Harness] The user changed requirement {lid} to: {answer['statement']}. Its checks were detached; "
-                    "call verifier_author to re-author them, then build and verify again.")
+            return (f"[Harness] The user changed requirement {lid} to: {answer['statement']}. Its old checks were retired and "
+                    "new ones get written (re-authored) for the new wording (by `verifier_author` if that subagent exists, otherwise by the "
+                    "tester during the next verification). Build the change, then verify again.")
         if action == "defer" and lid:
             self.ledger.set_status(lid, "deferred", by="user", reason=f"deferred after escalation ({payload['reason']})")
             self.reset()
