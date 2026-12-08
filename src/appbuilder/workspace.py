@@ -70,6 +70,44 @@ def _free_port(start: int = 3000) -> int:
     raise RuntimeError("no free port in 3000-3199")
 
 
+TEMPLATE_FILE_NOTES = {
+    "src/app/layout.tsx": "root layout (fonts, <body>); restyle here for the design direction",
+    "src/app/page.tsx": "TEMPLATE PLACEHOLDER home page; replace with the app's home",
+    "src/app/globals.css": "Tailwind 4 entry + CSS variables",
+    "src/app/(auth)/auth-form.tsx": "client sign-in/sign-up form (Better Auth); test ids email-input, password-input, name-input, sign-in-submit, sign-up-submit",
+    "src/app/(auth)/sign-in/page.tsx": "renders <AuthForm mode='sign-in'>",
+    "src/app/(auth)/sign-up/page.tsx": "renders <AuthForm mode='sign-up'>",
+    "src/app/api/auth/[...all]/route.ts": "Better Auth handler; leave as is",
+    "src/app/notes/page.tsx": "TEMPLATE EXAMPLE server page: session check in <Suspense>, server action form, list",
+    "src/app/notes/sign-out-button.tsx": "client sign-out button (reuse it)",
+    "src/app/api/notes/route.ts": "TEMPLATE EXAMPLE API route: 401 when signed out, zod safeParse",
+    "src/server/notes.ts": "TEMPLATE EXAMPLE data functions: owner from the session, never from input",
+    "src/db/index.ts": "drizzle client (`db`)",
+    "src/db/schema.ts": "app tables (+ re-exports the Better Auth tables)",
+    "src/db/auth-schema.ts": "generated Better Auth tables (user, session, account, verification); don't edit",
+    "src/lib/auth.ts": "Better Auth server config",
+    "src/lib/auth-client.ts": "Better Auth client (`authClient`)",
+    "src/lib/session.ts": "getSession() / requireUserId() for server code",
+}
+TEMPLATE_INLINE = ("src/lib/session.ts", "src/db/index.ts", "src/db/schema.ts", "src/server/notes.ts", "src/app/api/notes/route.ts")
+
+
+def template_map() -> str:
+    """The starter app at a glance: every file with what it's for, plus the small files the builder always
+    reads, inline. Generated from the template so it can't drift."""
+    app = TEMPLATE_DIR / "app"
+    lines = ["## Template map (the starter app as it is now; you don't need to re-read these files)", ""]
+    for rel, note in TEMPLATE_FILE_NOTES.items():
+        if (app / rel).exists():
+            lines.append(f"- `{rel}`: {note}")
+    lines.append("- `drizzle/`: migrations (0000_init creates the auth tables and `note`); add yours with pnpm db:generate")
+    for rel in TEMPLATE_INLINE:
+        f = app / rel
+        if f.exists():
+            lines += ["", f"### {rel}", "```ts", f.read_text().rstrip(), "```"]
+    return "\n".join(lines) + "\n"
+
+
 @dataclass
 class Project:
     root: Path
@@ -145,11 +183,12 @@ class Project:
         return reverted_sha, subject, self.head()
 
     def ensure_memory(self) -> Path:
-        """Ensure .harness/memory/AGENTS.md exists (project conventions memory, A#13)."""
+        """Ensure .harness/memory/AGENTS.md exists (project conventions memory, A#13), starting with a map
+        of the starter app so the builder writes from minute one instead of re-reading ~20 files."""
         mem = self.harness / "memory" / "AGENTS.md"
         if not mem.exists():
             mem.parent.mkdir(parents=True, exist_ok=True)
-            mem.write_text(DEFAULT_PROJECT_MEMORY)
+            mem.write_text(DEFAULT_PROJECT_MEMORY + "\n\n" + template_map())
         return mem
 
     # ---- lifecycle

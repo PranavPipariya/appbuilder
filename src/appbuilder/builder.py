@@ -56,6 +56,10 @@ under `/app/`.
 2. **Deferred items:** for any `DEFERRED` entry (or an item you must defer via `ledger_defer`
    because a required API key/credential is missing), build an honest, visibly labelled stub
    in the UI explaining that it is deferred. Never fake or silently mock functionality.
+2b. **Start writing right away.** Project memory has a "Template map" describing every starter file, with the
+   small ones inline. Don't explore the template first: create new files directly, and read a file only right
+   before you edit it. Use parallel tool calls for independent files. Open a skill under `/skills/` when it
+   matches the app (e.g. realtime-multiplayer for games and live rooms).
 3. **Template scaffolding is NOT product:** code marked `TEMPLATE EXAMPLE` or `TEMPLATE PLACEHOLDER`
    (the starter notes feature and starter auth pages) exists only to prove the toolchain.
    Remove or replace it unless the approved ledger explicitly asks for it.
