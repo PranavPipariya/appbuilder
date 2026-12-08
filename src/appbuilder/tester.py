@@ -199,19 +199,29 @@ def _outcome(runs: list[dict]) -> tuple[str, str]:
     return "pass", ""
 
 
+def split_groups(items: list, size: int = 5, max_groups: int = 4) -> list[list]:
+    """Even groups of about `size`, at most `max_groups`, order kept."""
+    if not items:
+        return [[]]
+    n = max(1, min(max_groups, -(-len(items) // size)))
+    per = -(-len(items) // n)
+    return [items[i:i + per] for i in range(0, len(items), per)]
+
+
 def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, env: dict[str, str], settings: Settings,
-                    tracer: Tracer, model: BaseChatModel | None = None, runner=run_browser) -> TesterOutcome:
-    """Check `requirements` against the running test environment and freeze what reproduced."""
+                    tracer: Tracer, model: BaseChatModel | None = None, runner=run_browser, group_size: int = 5,
+                    max_groups: int = 4) -> TesterOutcome:
+    """Check `requirements` against the running test environment and freeze what reproduced. Large plans are
+    split into groups tested by parallel tester agents that share one browser pool and one freeze step."""
     project = stack.project
     contract = project.harness / "acceptance" / "contract.json"
     goal = json.loads(contract.read_text()).get("goal", "") if contract.exists() else ""
     static, dynamic = discover_routes(project.app)
     pages = [r for r in static if not r.startswith("/api")]
-    wanted = {e.id for e in requirements}
+    api = sorted(r for r in [*static, *dynamic] if r.startswith("/api") and not r.startswith("/api/auth"))
     probes: dict[str, Probe] = {}
-    ids, lock = itertools.count(1), threading.Lock()
-    budget = 2 * len(requirements) + 4
-    browsers = threading.Semaphore(2)   # runner has 1 GB: two Chromiums at a time
+    probes_lock = threading.Lock()
+    browsers = threading.Semaphore(3)   # runner has 1 GB: three Chromiums at a time, shared by every group
 
     def run_once(body: str) -> dict:
         with browsers:
@@ -224,42 +234,55 @@ def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, 
                          env=env, helpers=PROBE_PRELUDE + HELPERS_JS, timeout=120)
         return json.dumps(out)[:7000]
 
-    def try_check(requirement_id: str, expectation: str, body: str, negative: bool = False, variant_body: str = "") -> str:
-        """Run a check twice (and its variant twice). Returns its id and whether it passed, failed or was flaky."""
-        if requirement_id not in wanted:
-            return f"{requirement_id} is not one of the requirements you were given."
-        with lock:
-            n = next(ids)
-        if n > budget:
-            return "Check budget used up. Return your TesterReport now."
-        bodies = [body, body] + ([variant_body, variant_body] if variant_body.strip() else [])
-        with cf.ThreadPoolExecutor(max_workers=len(bodies)) as pool:
-            runs = list(pool.map(run_once, bodies))
-        outcome, err = _outcome(runs[:2])
-        probe = Probe(f"T{n}", requirement_id, expectation.strip()[:200], body, negative, outcome, err[:600], variant_body)  # type: ignore[arg-type]
-        if variant_body.strip():
-            probe.variant_outcome, probe.variant_error = _outcome(runs[2:])  # type: ignore[assignment]
-        probes[probe.id] = probe
-        tracer.write({"type": "tester_check", "role": "tester", "probe": probe.id, "requirement": requirement_id,
-                      "outcome": outcome, "variant": probe.variant_outcome})
-        text = {"pass": "passed twice", "fail": "FAILED twice (reproduced)", "flaky": "flaky: passed once, failed once"}[outcome]
-        extra = f" Variant: {probe.variant_outcome}." if probe.variant_outcome else ""
-        return f"{probe.id}: {text}.{extra} {err[:500]}".strip()
+    def test_group(group: list[Entry], tag: str) -> list[RequirementResult]:
+        wanted = {e.id for e in group}
+        ids, lock = itertools.count(1), threading.Lock()
+        budget = 2 * len(group) + 4
 
-    tools = [StructuredTool.from_function(look), StructuredTool.from_function(try_check)]
-    m, mw = role_stack("verifier", settings, tracer, model_override=model, trace_role="tester",
-                       model_call_limit=3 * budget + 10, tool_call_limit=4 * budget + 20)
-    agent = create_agent(model=m, tools=tools, middleware=mw, system_prompt=TESTER_PROMPT.replace("{budget}", str(budget)),
-                         response_format=ToolStrategy(TesterReport))
-    api = sorted(r for r in [*static, *dynamic] if r.startswith("/api") and not r.startswith("/api/auth"))
-    brief = {"app": goal, "pages": pages, "pages_needing_ids": [r for r in dynamic if not r.startswith("/api")], "api_routes": api,
-             "requirements": [{"id": e.id, "title": e.title, "statement": e.statement, "category": e.category} for e in requirements]}
-    from .skills import guidance
-    know_how = guidance(" ".join(f"{e.title} {e.statement}" for e in requirements), "tester", "testing")
-    content = json.dumps(brief) + (f"\n\nHow to test apps like this (skills):\n{know_how}" if know_how else "")
-    report: TesterReport = agent.invoke({"messages": [{"role": "user", "content": content}]},
-                                        {"recursion_limit": 6 * budget + 40})["structured_response"]
-    return freeze(project.harness, ledger, report, probes, wanted, tracer=tracer)
+        def try_check(requirement_id: str, expectation: str, body: str, negative: bool = False, variant_body: str = "") -> str:
+            """Run a check twice (and its variant twice). Returns its id and whether it passed, failed or was flaky."""
+            if requirement_id not in wanted:
+                return f"{requirement_id} is not one of the requirements you were given."
+            with lock:
+                n = next(ids)
+            if n > budget:
+                return "Check budget used up. Return your TesterReport now."
+            bodies = [body, body] + ([variant_body, variant_body] if variant_body.strip() else [])
+            with cf.ThreadPoolExecutor(max_workers=len(bodies)) as pool:
+                runs = list(pool.map(run_once, bodies))
+            outcome, err = _outcome(runs[:2])
+            probe = Probe(f"T{tag}{n}", requirement_id, expectation.strip()[:200], body, negative, outcome, err[:600], variant_body)  # type: ignore[arg-type]
+            if variant_body.strip():
+                probe.variant_outcome, probe.variant_error = _outcome(runs[2:])  # type: ignore[assignment]
+            with probes_lock:
+                probes[probe.id] = probe
+            tracer.write({"type": "tester_check", "role": "tester", "probe": probe.id, "requirement": requirement_id,
+                          "outcome": outcome, "variant": probe.variant_outcome})
+            text = {"pass": "passed twice", "fail": "FAILED twice (reproduced)", "flaky": "flaky: passed once, failed once"}[outcome]
+            extra = f" Variant: {probe.variant_outcome}." if probe.variant_outcome else ""
+            return f"{probe.id}: {text}.{extra} {err[:500]}".strip()
+
+        tools = [StructuredTool.from_function(look), StructuredTool.from_function(try_check)]
+        m, mw = role_stack("verifier", settings, tracer, model_override=model, trace_role="tester",
+                           model_call_limit=3 * budget + 10, tool_call_limit=4 * budget + 20)
+        agent = create_agent(model=m, tools=tools, middleware=mw, system_prompt=TESTER_PROMPT.replace("{budget}", str(budget)),
+                             response_format=ToolStrategy(TesterReport))
+        brief = {"app": goal, "pages": pages, "pages_needing_ids": [r for r in dynamic if not r.startswith("/api")],
+                 "api_routes": api,
+                 "requirements": [{"id": e.id, "title": e.title, "statement": e.statement, "category": e.category} for e in group]}
+        from .skills import guidance
+        know_how = guidance(" ".join(f"{e.title} {e.statement}" for e in group), "tester", "testing")
+        content = json.dumps(brief) + (f"\n\nHow to test apps like this (skills):\n{know_how}" if know_how else "")
+        report: TesterReport = agent.invoke({"messages": [{"role": "user", "content": content}]},
+                                            {"recursion_limit": 6 * budget + 40})["structured_response"]
+        return report.results
+
+    groups = split_groups(requirements, group_size, max_groups)
+    tags = [""] if len(groups) == 1 else [chr(ord("A") + i) for i in range(len(groups))]
+    with cf.ThreadPoolExecutor(max_workers=len(groups)) as pool:
+        parts = list(pool.map(test_group, groups, tags))
+    combined = TesterReport(results=[r for part in parts for r in part])
+    return freeze(project.harness, ledger, combined, probes, {e.id for e in requirements}, tracer=tracer)
 
 
 def freeze(harness: Path, ledger: Ledger, report: TesterReport, probes: dict[str, Probe], wanted: set[str],

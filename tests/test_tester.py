@@ -167,3 +167,11 @@ def test_fix_rounds_recheck_only_what_failed_first(tmp_path, monkeypatch):
     monkeypatch.setattr(checks_mod, "git_workspace_hash", lambda app: "newer")
     r.run("run2")
     assert full == [1]
+
+
+def test_large_plans_are_split_for_parallel_testers():
+    from appbuilder.tester import split_groups
+    assert split_groups(list(range(4))) == [[0, 1, 2, 3]]                    # small plan: one tester
+    g = split_groups(list(range(23)))
+    assert len(g) == 4 and sum(g, []) == list(range(23)) and max(map(len, g)) <= 6
+    assert len(split_groups(list(range(60)))) == 4                          # never more than 4 testers
