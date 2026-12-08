@@ -47,3 +47,10 @@ def test_skipped_checks_are_not_attempts(tmp_path):
         esc._report = lambda i=i: {"workspace_hash": str(i), "checks": [{"id": "AC-16n", "status": "skipped", "ledger_id": "I-16"}]}
         assert esc.observe() is None
     assert esc.fails["AC-16n"] == 0
+
+
+def test_byok_calls_record_the_upstream_cost():
+    from appbuilder.trace import _cost
+    assert _cost({"cost": 0.0, "cost_details": {"upstream_inference_cost": 9e-07}}) == 9e-07   # billed by the provider
+    assert _cost({"cost": 0.0021, "cost_details": {"upstream_inference_cost": 0.0021}}) == 0.0021
+    assert _cost({}) is None

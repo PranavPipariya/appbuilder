@@ -230,8 +230,7 @@ class LoopGuard(AgentMiddleware):
                                        tool_call_id=tc["id"], name=tc["name"], status="error")
                 self.warned.discard(fp)
                 return None
-            self.warned.add(fp)
-            self._blocked(tc["name"], ws)
+            self.warned.add(fp)   # a first warning is normal while exploring; it doesn't count toward "stuck"
             self.caught.append({"tool": tc["name"], "stage": "warned"})
             return ToolMessage(
                 content=(f"Skipped: this is the {self.repeats}rd identical `{tc['name']}` call with the same result and no change to the "
@@ -242,6 +241,7 @@ class LoopGuard(AgentMiddleware):
 
     def _after(self, request, result) -> Any:
         tc = request.tool_call
+        self.blocked_streak = 0   # a call that actually ran: progress of some kind, not a stuck loop
         if tc["name"] in self.exempt:
             return result
         content = _content(result)

@@ -24,6 +24,25 @@ def test_refused_repeats_end_the_builders_turn_and_report_stuck():
     assert g.before_model({}, None) is None                 # streak cleared after stopping
 
 
+def test_exploring_with_a_few_repeats_is_not_stuck():
+    """The bug from the live game run: three warned repeats while reading ended the builder after a minute."""
+    g = LoopGuard(workspace_hash=lambda: "same", stuck_after=3)
+    for path in ("a.ts", "b.ts", "c.ts"):
+        for _ in range(2):
+            g.history.append((g._fp(_req(path=path).tool_call), "r", "same"))
+        assert "Skipped" in g._before(_req(path=path)).content          # third identical call: warned
+    assert g.before_model({}, None) is None                             # warnings alone never stop the builder
+
+
+def test_a_call_that_runs_resets_the_streak():
+    g = LoopGuard(workspace_hash=lambda: "same", stuck_after=3)
+    g._denied.add((g._fp(_req().tool_call), "same"))
+    g._before(_req()); g._before(_req())
+    g._after(_req(path="/app/other.ts"), SimpleNamespace(content="ok", status="success"))   # something else ran
+    g._before(_req())
+    assert g.before_model({}, None) is None
+
+
 def test_a_code_change_resets_the_streak():
     ws = {"v": "a"}
     g = LoopGuard(workspace_hash=lambda: ws["v"], stuck_after=3)

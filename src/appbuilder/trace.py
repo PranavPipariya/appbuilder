@@ -121,8 +121,18 @@ def _usage(msg: AIMessage) -> dict[str, Any]:
         "cache_write": details.get("cache_creation") or 0,
         "out": um.get("output_tokens", 0),
         "reasoning": (um.get("output_token_details") or {}).get("reasoning") or 0,
-        "usd": md.get("cost"),
+        "usd": _cost(md),
     }
+
+
+def _cost(md: dict) -> float | None:
+    """What the call actually cost. With bring-your-own-key routing OpenRouter reports cost 0 and the
+    provider bills you directly; the real figure is upstream_inference_cost (F46)."""
+    cost = md.get("cost")
+    upstream = (md.get("cost_details") or {}).get("upstream_inference_cost")
+    if not cost and upstream:
+        return float(upstream)
+    return cost
 
 
 class TraceMiddleware(AgentMiddleware):
