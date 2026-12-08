@@ -400,6 +400,7 @@ class Story:
                                           "build": "building a clean copy on a fresh database",
                                           "tester": "checking your spec like a user would", "boot": "checking every page loads",
                                           "open-api": "trying every API change while signed out",
+                                          "quick": "rechecking only what failed",
                                           "runtime": "watching for console errors and failed requests",
                                           "e2e": "running the browser checks", "hidden": "running the hidden variants",
                                           "stubs": "scanning for stubs and fake data"}.get(layer, layer)
@@ -408,7 +409,7 @@ class Story:
             line = Text(f"  {'✓' if status == 'ok' else '✗'} ", style=OK if status == "ok" else BAD)
             line.append({"e2e": "browser checks", "hidden": "hidden variants", "stubs": "stub scan", "boot": "every page loads",
                          "runtime": "no console errors", "build": "clean production build", "tester": "spec checks written",
-                         "open-api": "API refuses signed-out changes"}.get(layer, layer))
+                         "open-api": "API refuses signed-out changes", "quick": "quick recheck"}.get(layer, layer))
             if note:
                 line.append(f"  {note}", style=MUTED)
             self.c.print(line, no_wrap=True, overflow="ellipsis")

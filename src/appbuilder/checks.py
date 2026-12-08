@@ -142,11 +142,13 @@ class RunReport(BaseModel):
     potemkin_findings: list[str] = Field(default_factory=list)
     duration_s: float = 0.0
     evidence_dir: str = ""
+    quick: bool = False   # a fast re-check of only the previously failing checks; never passes the gate
 
     @property
     def overall_ok(self) -> bool:
         return (
-            self.hashes_ok
+            not self.quick
+            and self.hashes_ok
             and self.static_ok
             and self.boot_ok
             and self.regression_ok
@@ -164,6 +166,8 @@ class RunReport(BaseModel):
             f"Verification RunReport (run={self.run_id}, git_sha={self.git_sha}, "
             f"workspace_hash={self.workspace_hash}, duration={self.duration_s:.1f}s)",
             f"overall: {'PASS' if self.overall_ok else 'FAIL'}",
+            *([("QUICK RE-CHECK: only the checks that failed last time were rerun, on the dev server; they still "
+                "fail, so the full clean verification was skipped. Fix these, then verify again.")] if self.quick else []),
             f"hashes_ok: {self.hashes_ok} ({self.hash_detail})",
             f"static_ok: {self.static_ok}",
         ]
@@ -906,6 +910,10 @@ class VerificationRunner:
         self.test_env = test_env            # build + check a clean production copy instead of the dev server
         self.tester = None                  # (TestEnv, [Entry], run_id) -> TesterOutcome; set by the verifier wiring
         self._runner_env: dict[str, str] = {}
+        self.quick_first = True             # after a failed run, recheck only what failed (seconds) before a full run
+        self._last_failed: list[str] = []
+        self._last_ws: str | None = None
+        self._last_checks: list[CheckResult] = []
         self.progress = lambda layer, status, note="": None  # the UI hooks in here to show layers ticking off
         self.stack = stack
         self.project = stack.project
@@ -1099,6 +1107,7 @@ class VerificationRunner:
         self,
         verify_dir: Path,
         evidence_virtual_prefix: str,
+        grep: str | None = None,
     ) -> tuple[list[CheckResult], bool]:
         acc_dir = self.project.harness / "acceptance"
         specs = list_spec_files(acc_dir)
@@ -1118,7 +1127,7 @@ class VerificationRunner:
             [
                 "docker", "exec", "-w", "/runner", *self._env_args(),
                 "-e", f"PW_WORKERS={self.workers}",
-                runner_c, "npx", "playwright", "test",
+                runner_c, "npx", "playwright", "test", *(["--grep", grep] if grep else []),
             ],
             check=False,
             timeout=480,
@@ -1188,6 +1197,14 @@ class VerificationRunner:
 
         # 0. Link checks named after ledger entries (author slip-up; changes the ledger, never the specs)
         autolink_checks(self.ledger, self.project.harness / "acceptance")
+
+        # Fast fix rounds: after a failed run and a code change, rerun only what failed, on the dev server.
+        # Still failing → report in seconds. All fixed → fall through to the full clean verification.
+        ws_now = git_workspace_hash(self.project.app)
+        if self.quick_first and self._last_failed and ws_now != self._last_ws:
+            quick = self._quick_recheck(run_id, t0, verify_dir, ev_virtual, ws_now)
+            if quick is not None:
+                return quick
 
         # 1. Hash verification
         hres = verify_hashes(self.project.harness)
@@ -1369,6 +1386,32 @@ class VerificationRunner:
             duration_s=round(time.perf_counter() - t0, 2),
             evidence_dir=ev_virtual,
         )
+        write_json(verify_dir / "run_report.json", report.model_dump())
+        write_json(self.project.harness / "runs" / "latest_run_report.json", report.model_dump())
+        self._last_failed = [c.id for c in checks if c.status != "pass"]
+        self._last_ws, self._last_checks = ws_hash, list(checks)
+        return report
+
+    def _quick_recheck(self, run_id: str, t0: float, verify_dir: Path, ev_virtual: str, ws: str) -> RunReport | None:
+        self.progress("quick", "run", f"rechecking the {len(self._last_failed)} that failed")
+        tc = self._run_in_web("pnpm typecheck", verify_dir / "typecheck.log", f"{ev_virtual}/typecheck.log")
+        checks: list[CheckResult] = []
+        if tc.ok:
+            ids = "|".join(re.escape(c) for c in self._last_failed)
+            checks, _ = self._run_playwright_suite(verify_dir, f"{ev_virtual}/playwright", grep=rf"\[({ids})\]")
+        still = [c.id for c in checks if c.status != "pass"]
+        if tc.ok and checks and not still:
+            self.progress("quick", "ok", "all fixed; running the full clean verification")
+            return None
+        self.progress("quick", "fail", f"{len(still) or len(self._last_failed)} still failing" if tc.ok else "typecheck fails")
+        self._last_failed, self._last_ws = (still or self._last_failed), ws
+        hres = verify_hashes(self.project.harness)
+        rerun = {c.id for c in checks}
+        carried = [c for c in self._last_checks if c.id not in rerun and c.status == "pass"]   # passed last full run
+        report = RunReport(run_id=run_id, git_sha=self.project.head(), workspace_hash=ws, hashes_ok=hres.ok,
+                           hash_detail=hres.summary(), static_ok=tc.ok, static={"typecheck": tc}, boot_ok=True,
+                           boot_summary="not rechecked (quick)", checks=carried + checks, regression_ok=False, quick=True,
+                           duration_s=round(time.perf_counter() - t0, 2), evidence_dir=ev_virtual)
         write_json(verify_dir / "run_report.json", report.model_dump())
         write_json(self.project.harness / "runs" / "latest_run_report.json", report.model_dump())
         return report

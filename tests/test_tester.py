@@ -141,3 +141,29 @@ def test_open_api_sweep_lists_every_signed_out_mutation(tmp_path):
     calls = api_mutations(tmp_path)
     fake = "/api/bookmarks/00000000-0000-4000-8000-000000000000"
     assert sorted(calls) == sorted([("POST", "/api/bookmarks"), ("DELETE", fake), ("PATCH", fake)])   # no GETs, no auth routes
+
+
+def test_fix_rounds_recheck_only_what_failed_first(tmp_path, monkeypatch):
+    from appbuilder.checks import CheckResult, LayerResult, VerificationRunner
+    import appbuilder.checks as checks_mod
+    p, led, _ = _setup(tmp_path)
+    r = VerificationRunner(SimpleNamespace(project=p), led)
+    r._last_failed, r._last_ws = ["UT-02"], "old"
+    r._last_checks = [CheckResult(id="UT-01", status="pass"), CheckResult(id="UT-02", status="fail")]
+    monkeypatch.setattr(checks_mod, "git_workspace_hash", lambda app: "new")
+    monkeypatch.setattr(r, "_run_in_web", lambda *a, **k: LayerResult(ok=True, summary="clean"))
+    greps = []
+    def still_failing(verify_dir, ev, grep=None):
+        greps.append(grep)
+        return [CheckResult(id="UT-02", status="fail", symptom="EXPECTATION: winner shown")], False
+    monkeypatch.setattr(r, "_run_playwright_suite", still_failing)
+    full = []
+    monkeypatch.setattr(r, "_run_rest", lambda *a, **k: full.append(1))
+    rep = r.run("run1")
+    assert greps == [r"\[(UT\-02)\]"] and not full                         # only the failing check, no full run
+    assert rep.quick and not rep.overall_ok and {c.id for c in rep.checks} == {"UT-01", "UT-02"}
+    # once it passes, the full clean verification runs
+    monkeypatch.setattr(r, "_run_playwright_suite", lambda verify_dir, ev, grep=None: ([CheckResult(id="UT-02", status="pass")], True))
+    monkeypatch.setattr(checks_mod, "git_workspace_hash", lambda app: "newer")
+    r.run("run2")
+    assert full == [1]
