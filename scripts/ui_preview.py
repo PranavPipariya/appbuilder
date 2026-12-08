@@ -130,6 +130,11 @@ def verifying(c):
 shot("6-verifying", verifying)
 
 # 6. finish
-shot("7-finished", lambda c: (c.print(finish_card(ok=True, preview="http://localhost:3000", checks=(17, 17), files=11, seconds=611, cost=0.214)),
+rows = [("I-01", "Create a game room", "proven", ""), ("I-02", "Share the room with a friend", "proven", ""),
+        ("I-03", "Take turns placing X and O", "proven", ""), ("I-04", "Three in a row wins", "failing", "EXPECTATION: both players see 'X wins'"),
+        ("I-05", "Rematch in the same room", "untested", ""), ("I-06", "Leaderboard", "later", "")]
+from appbuilder.ui_live import plan_line
+shot("6b-plan-line", lambda c: c.print(plan_line(rows)))
+shot("7-finished", lambda c: (c.print(finish_card(ok=False, preview="http://localhost:3000", checks=(9, 11), files=11, seconds=611, cost=0.214, plan_rows=rows)),
                              prompt(c), c.print(panel(LiveState(), checks_summary="checks 17/17 ✓", preview="localhost:3000", ledger_summary="17 done"))))
 print("rendered to", out)

@@ -256,7 +256,11 @@ async def draft_intent(
             "custom": f"\nHow the user wants to work: {profile.note}",
         }[profile.kind]
     model, mw = role_stack("intent", settings, tracer, model_override=intent_model)
-    agent = _structured(model, mw, IntentDraft, INTENT_PROMPT.format(profile=profile_line))
+    from .skills import guidance
+    know_how = guidance(" ".join([request, *(history or [])]), "planner", "planning")
+    system = INTENT_PROMPT.format(profile=profile_line) + (
+        f"\n\n## Skills that apply to this request (follow them)\n{know_how}" if know_how else "")
+    agent = _structured(model, mw, IntentDraft, system)
     context = []
     if history:
         context.append("Earlier in this conversation the user said:\n" + "\n".join(f"- {h}" for h in history))

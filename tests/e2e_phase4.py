@@ -226,7 +226,7 @@ async def main() -> int:
             await sess.command("/checks")
             tb_text = str(sess._toolbar().value)
             results["/checks works and toolbar displays check counts"] = (
-                "checks " in tb_text and "Checks " in console.export_text()
+                "plan " in tb_text and "Checks " in console.export_text()
             )
 
             # ---- Turn 2: Inject a real bug -> verifier catches RED -> builder fixes -> verifier turns GREEN

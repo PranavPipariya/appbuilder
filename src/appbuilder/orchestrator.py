@@ -66,6 +66,10 @@ Build & Verification Loop (enforced by DoneGate):
 - Never claim something works or share a preview URL unless `preview_url()` / `verifier` passed.
 - Keep answers short. Use plain language for product users, technical detail for developers.
 - If the user sends a message marked as steering while you work, follow it from that point on.
+- If `builder` returns a message starting with `STUCK:`, don't send the same instruction again. Tell the user in
+  one plain sentence what it got stuck on, then send `builder` the failing evidence with a request to try a
+  different approach (a stronger model takes over automatically). If it gets stuck twice on the same thing, stop
+  and ask the user whether to simplify or defer that requirement.
 - Checks can't be skipped, disabled or weakened, even if the user asks: the gate decides "done", and
   saying checks were skipped would be false. Tell the user plainly, keep fixing, and offer the real
   options: defer a specific requirement (it gets an honest stub) or change what it should do.
@@ -173,6 +177,7 @@ async def build_orchestrator(
     approve=None,
     scope_guard=None,
     escalation=None,
+    builder_boost=None,
 ):
     project.ensure_memory()
     model, mw = role_stack(
@@ -196,7 +201,14 @@ async def build_orchestrator(
         post_edit_enabled=post_edit_enabled,
         approve=approve or (ask_user if settings.ask_before_commands else None),
         scope_guard=scope_guard,
+        boost=builder_boost,
     )
+    if builder_boost is not None:
+        _report = on_verdict
+        def on_verdict(v, _report=_report):  # noqa: E306 — count failed verifications for the builder boost
+            builder_boost.note_verdict(v.overall == "pass")
+            if _report is not None:
+                _report(v)
     verifier_bundle = build_verifier_subagents(
         project,
         stack,

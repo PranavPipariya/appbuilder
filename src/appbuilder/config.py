@@ -63,6 +63,9 @@ class Settings(BaseModel):
     # approved spec checks the app in a clean test environment and freezes what reproduces.
     # "contract": the original path, checks written before code from the frozen UI contract.
     check_mode: Literal["spec_tester", "contract"] = "spec_tester"
+    # The builder starts cheap; after repeated failed verifications (or a stuck stop) it switches to this.
+    builder_boost_model: str | None = "deepseek/deepseek-v4-pro"
+    boost_after_failed_verifications: int = 2
     test_env: bool = True  # verify a production build on a fresh database, not the dev server
     explore_after_build: bool = True  # light exploring pass + advisory judge after a verified plan build
     # Phase 11 ablations: turn a component off once to measure what it contributes (brief §9).

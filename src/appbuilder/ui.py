@@ -50,7 +50,7 @@ from .verifier import (
     update_verdict_commit_sha,
 )
 from .workspace import Project
-from .ui_live import LiveState, Story, finish_card, render_panel, to_ansi, welcome_card
+from .ui_live import LiveState, Story, finish_card, plan_line, plan_status, render_panel, to_ansi, welcome_card
 
 from .ui_live import ACCENT, block  # noqa: E402  (opencode palette)
 THREAD = {"configurable": {"thread_id": "main"}, "recursion_limit": 500}
@@ -127,6 +127,14 @@ class Session:
         self._history: list[str] = []
         self.scope_guard = ScopeGuard()
         self.escalation = Escalation(project, self.ledger)
+        from .config import ModelSettings
+        from .models import ModelBoost
+        strong = settings.builder_boost_model
+        self.builder_boost = ModelBoost(
+            ModelSettings(model=strong, max_tokens=16000) if strong else None,
+            after_failures=settings.boost_after_failed_verifications,
+            on_change=lambda reason: self.console.print(Text.from_markup(
+                f"  [{ACCENT}]↑[/] switching the builder to a stronger model ({E(reason)})")))
         self.live = LiveState()
         self.verbose = False
         self.story = Story(console, self.live, verbose=lambda: self.verbose)
@@ -177,6 +185,10 @@ class Session:
     def _on_verdict(self, verdict: Verdict) -> None:
         self.latest_verdict = verdict
         self._turn_verdicts.append(verdict)
+        try:
+            self.console.print(plan_line(plan_status(self.ledger, verdict.checks)))
+        except Exception:
+            pass
 
     def _set_done_gate(self, gate: DoneGate) -> None:
         self.done_gate = gate
@@ -184,10 +196,10 @@ class Session:
     def _toolbar(self):
         self.live.steering = len(self.steering.pending)
         checks = None
-        if self.latest_verdict is not None and self.latest_verdict.checks:
-            passed = sum(1 for c in self.latest_verdict.checks if c.status == "pass")
-            total = len(self.latest_verdict.checks)
-            checks = f"checks {passed}/{total}" + (" ✓" if passed == total else "")
+        if self.latest_verdict is not None:
+            rows = [r for r in plan_status(self.ledger, self.latest_verdict.checks) if r[2] != "later"]
+            proven = sum(1 for r in rows if r[2] == "proven")
+            checks = f"plan {proven}/{len(rows)} proven" + (" ✓" if rows and proven == len(rows) else "")
         preview = f"localhost:{self.project.meta['port']}" if self.supervisor.last_boot and self.supervisor.last_boot.ok else None
         try:
             panel = render_panel(self.live, project=self.project.slug, cost_turn=self.tracer.run_cost(),
@@ -262,6 +274,7 @@ class Session:
                     on_done_gate=self._set_done_gate,
                     scope_guard=self.scope_guard,
                     escalation=self.escalation,
+                    builder_boost=self.builder_boost,
                 )
                 ok = self.supervisor.last_boot is not None and self.supervisor.last_boot.ok
                 self.console.print(welcome_card(self.project.slug, preview=f"http://localhost:{self.project.meta['port']}" if ok else None,
@@ -478,6 +491,7 @@ class Session:
                 f"{', '.join(allowed) or 'nothing'} (or call request_scope_expansion). Everything else must stay as it is.]\n{text}"), False
 
     async def run_turn(self, text: str, *, plan_build: bool = False) -> None:
+        self.builder_boost.reset()   # the cheap model gets the first try every turn
         self.tracer.new_run()
         self.run_started = time.time()
         self.activity = "starting"
@@ -563,7 +577,8 @@ class Session:
                 self.console.print(finish_card(ok=v.overall == "pass", preview=f"http://localhost:{self.project.meta['port']}",
                                                checks=(passed, len(v.checks)), files=len(self.live.files_written | self.live.files_edited),
                                                seconds=time.time() - self.run_started, cost=spent,
-                                               failures=failures if v.overall != "pass" else None))
+                                               failures=failures if v.overall != "pass" else None,
+                                               plan_rows=plan_status(self.ledger, v.checks)))
             if self.done_gate is not None and self.done_gate.blocked_exhausted and self.done_gate.last_result:
                 self.console.print(
                     "[#f5a742]⚠ DoneGate stopped after repeated unmet verification conditions:[/]\n"

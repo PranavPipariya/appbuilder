@@ -866,8 +866,9 @@ class DoneGate(AgentMiddleware):
                         "you cannot finish this build turn until all 7 verification conditions pass]\n"
                         f"Unmet conditions:\n{bullets}\n\n"
                         "Required action: do NOT claim completion. Fix every unmet condition "
-                        "(use `verifier_author` if checks/hashes are missing, `builder` for code/stub/static/runtime fixes, "
-                        "then `verifier` to produce a fresh Verdict at the current workspace state)."
+                        "(`builder` for code/stub/static/runtime fixes; missing checks are written during verification, "
+                        "or by `verifier_author` if that subagent exists; then `verifier` for a fresh Verdict at the current "
+                        "workspace state)."
                     ),
                     additional_kwargs={"appbuilder_gate": True},
                 )

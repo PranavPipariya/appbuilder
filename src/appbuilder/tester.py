@@ -254,7 +254,10 @@ def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, 
     api = sorted(r for r in [*static, *dynamic] if r.startswith("/api") and not r.startswith("/api/auth"))
     brief = {"app": goal, "pages": pages, "pages_needing_ids": [r for r in dynamic if not r.startswith("/api")], "api_routes": api,
              "requirements": [{"id": e.id, "title": e.title, "statement": e.statement, "category": e.category} for e in requirements]}
-    report: TesterReport = agent.invoke({"messages": [{"role": "user", "content": json.dumps(brief)}]},
+    from .skills import guidance
+    know_how = guidance(" ".join(f"{e.title} {e.statement}" for e in requirements), "tester", "testing")
+    content = json.dumps(brief) + (f"\n\nHow to test apps like this (skills):\n{know_how}" if know_how else "")
+    report: TesterReport = agent.invoke({"messages": [{"role": "user", "content": content}]},
                                         {"recursion_limit": 6 * budget + 40})["structured_response"]
     return freeze(project.harness, ledger, report, probes, wanted, tracer=tracer)
 

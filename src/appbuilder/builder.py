@@ -13,6 +13,8 @@ from deepagents import FilesystemPermission
 from deepagents.backends import CompositeBackend, FilesystemBackend
 from deepagents.middleware.filesystem import FilesystemMiddleware
 from deepagents.middleware.memory import MemoryMiddleware
+from deepagents.middleware.skills import SkillsMiddleware
+from .skills import SKILLS_DIR
 from deepagents.middleware.subagents import SubAgent
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -126,9 +128,9 @@ Before you return your summary:
 P = FilesystemPermission
 BUILDER_PERMISSIONS: list[FilesystemPermission] = [
     P(operations=["read", "write"], paths=["/app/**"]),
-    P(operations=["read"], paths=["/intent/**", "/acceptance/**", "/memory/**"]),
+    P(operations=["read"], paths=["/intent/**", "/acceptance/**", "/memory/**", "/skills/**"]),
     P(operations=["read"], paths=["/runs/*/exec/**", "/runs/*/symptoms/**"]),
-    P(operations=["write"], paths=["/intent/**", "/acceptance/**", "/memory/**", "/runs/**"], mode="deny"),
+    P(operations=["write"], paths=["/intent/**", "/acceptance/**", "/memory/**", "/runs/**", "/skills/**"], mode="deny"),
     P(operations=["read", "write"], paths=["/hidden/**", "/runs/**"], mode="deny"),
 ]
 
@@ -163,6 +165,7 @@ def make_builder_backend(project: Project, sandbox: DockerSandbox) -> CompositeB
             "/hidden/": FilesystemBackend(root_dir=project.harness / "hidden", virtual_mode=True),
             "/runs/": FilesystemBackend(root_dir=project.harness / "runs", virtual_mode=True),
             "/memory/": FilesystemBackend(root_dir=project.harness / "memory", virtual_mode=True),
+            "/skills/": FilesystemBackend(root_dir=SKILLS_DIR, virtual_mode=True),
         },
     )
 
@@ -181,6 +184,7 @@ def build_builder_subagent(
     post_edit_enabled: bool = True,
     approve=None,
     scope_guard: ScopeGuard | None = None,
+    boost=None,
 ) -> BuilderBundle:
     """Assemble the isolated builder subagent spec and its stateful guards."""
     project.ensure_memory()
@@ -201,6 +205,7 @@ def build_builder_subagent(
     )
     loop_guard = LoopGuard(
         workspace_hash=lambda: f"{git_workspace_hash(project.app)}:{ledger.version}",
+        on_stuck=(lambda reason: boost.activate(f"the builder got stuck: {reason}")) if boost is not None else None,
     )
     locks = ResourceLocks()
     post_edit = PostEditCheck(sandbox, enabled=post_edit_enabled)
@@ -222,9 +227,11 @@ def build_builder_subagent(
             sources=["/memory/AGENTS.md", "/app/AGENTS.md"],
             add_cache_control=False,
         ),
+        SkillsMiddleware(backend=backend, sources=[("/skills/", "App-building")]),
         steering,
         *([] if settings.off("ledger_injection") else [ledger_inj]),
         *([scope_guard] if scope_guard is not None else []),
+        *([boost] if boost is not None else []),   # outermost model wrapper: traces see the model actually used
         *role_mw,
         loop_guard,
         locks,

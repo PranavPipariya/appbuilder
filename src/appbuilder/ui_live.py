@@ -217,6 +217,8 @@ def render_panel(st: LiveState, *, project: str, cost_turn: float, cost_project:
     # 1. step tracker
     out.append("  ")
     steps = STEPS if st.mode != "plan" else STEPS[:1]
+    if "checks" not in st.done_steps and st.step != "checks":   # spec-tester mode: checks are written inside Verify
+        steps = [x for x in steps if x[0] != "checks"]
     for i, (key, label) in enumerate(steps):
         if i:
             out.append("  ›  ", style=BORDER)
@@ -412,6 +414,60 @@ class Story:
             self.c.print(line, no_wrap=True, overflow="ellipsis")
 
 
+# ------------------------------------------------------------------ your plan as a checklist
+
+def plan_status(ledger, checks: list) -> list[tuple[str, str, str, str]]:
+    """(id, title, state, note) for every requirement: proven (a linked check passed, none failed), failing,
+    untested (no check yet), later (deferred). `checks` are the latest verdict's CheckResults."""
+    by_id = {c.id: c for c in checks}
+    out = []
+    for e in ledger.by_status("approved", "done", "deferred"):
+        if e.status == "deferred":
+            out.append((e.id, e.title, "later", ""))
+            continue
+        mine = [by_id[c] for c in e.checks if c in by_id]
+        bad = [c for c in mine if c.status != "pass"]
+        if bad:
+            note = (bad[0].symptom or "").splitlines()[0] if bad[0].symptom else ""
+            out.append((e.id, e.title, "failing", re.sub(r"^(Error: )?EXPECTATION: ", "", note)[:80]))
+        elif mine:
+            out.append((e.id, e.title, "proven", ""))
+        else:
+            out.append((e.id, e.title, "untested", ""))
+    return out
+
+
+def plan_line(rows) -> Text:
+    """One line after each verification: how much of what you asked for is built and proven."""
+    n = {k: sum(1 for r in rows if r[2] == k) for k in ("proven", "failing", "untested", "later")}
+    asked = n["proven"] + n["failing"] + n["untested"]
+    line = Text("  ◆ your plan  ", style=f"bold {ACCENT}")
+    line.append(f"{n['proven']} of {asked} proven", style=OK if n["proven"] == asked and asked else "")
+    if n["failing"]:
+        line.append(f"  ·  {n['failing']} failing: ", style=BAD)
+        line.append(", ".join(r[1] for r in rows if r[2] == "failing")[:90], style=MUTED)
+    if n["untested"]:
+        line.append(f"  ·  {n['untested']} not checked yet", style=MUTED)
+    if n["later"]:
+        line.append(f"  ·  {n['later']} for later", style=MUTED)
+    return line
+
+
+def plan_checklist(rows) -> Group:
+    marks = {"proven": ("✓", OK), "failing": ("✗", BAD), "untested": ("○", MUTED), "later": ("◌", MUTED)}
+    lines = []
+    for rid, title, state, note in rows:
+        m, color = marks[state]
+        t = Text(f"{m} ", style=color)
+        t.append(title, style="" if state in ("proven", "failing") else MUTED)
+        if state == "failing" and note:
+            t.append(f"  {note}", style=MUTED)
+        if state == "later":
+            t.append("  later", style=MUTED)
+        lines.append(t)
+    return Group(*lines)
+
+
 # ------------------------------------------------------------------ cards
 
 
@@ -433,17 +489,24 @@ def welcome_card(project: str, *, preview: str | None, ledger_summary: str, resu
 
 
 def finish_card(*, ok: bool, preview: str | None, checks: tuple[int, int] | None, files: int, seconds: float,
-                cost: float, failures: list[str] | None = None) -> Panel:
+                cost: float, failures: list[str] | None = None, plan_rows=None) -> Panel:
     mins = f"{int(seconds // 60)}m{int(seconds % 60):02d}s"
     head = Text("✓ Your app is ready" if ok else "◐ Not done yet", style=f"bold {OK if ok else WARN}")
     stats = Text()
-    if checks:
+    asked = [r for r in (plan_rows or []) if r[2] != "later"]
+    if asked:
+        proven = sum(1 for r in asked if r[2] == "proven")
+        stats.append(f"{proven} of {len(asked)} things you asked for are built and proven", style=OK if ok else WARN)
+        stats.append("  ·  ", style=FAINT)
+    elif checks:
         stats.append(f"checks {checks[0]}/{checks[1]}", style=OK if ok else WARN)
         stats.append("  ·  ", style=FAINT)
     stats.append(f"{files} files  ·  {mins}  ·  ${cost:.3f}", style=MUTED)
     body: list = [head, stats, Text("")]
     if preview and ok:
         body.append(Text.assemble(("open  ", MUTED), (preview, f"bold {ACCENT_SOFT}")))
+    if plan_rows:
+        body += [plan_checklist(plan_rows), Text("")]
     for f in (failures or [])[:4]:
         body.append(Text(f"• {f}", style=MUTED))
     body.append(Text(""))

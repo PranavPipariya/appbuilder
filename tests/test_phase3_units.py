@@ -102,7 +102,7 @@ def test_loop_guard_catches_real_loops_not_legit_repeats():
 def test_loop_guard_escalates_after_warning():
     from langgraph.types import Command
 
-    guard = LoopGuard(lambda: "same", exempt=set())
+    guard = LoopGuard(lambda: "same", exempt=set(), ask_user=True)   # opt-in: the old prompt
     same = lambda: ai("", call("run_check", name="e2e"))
     agent = _loop_agent([same(), same(), same(), same(), same(), ai("ok")], guard)
     cfg = {"configurable": {"thread_id": "c"}}
@@ -113,6 +113,15 @@ def test_loop_guard_escalates_after_warning():
     assert "__interrupt__" not in out2
     tms = [m for m in out2["messages"] if isinstance(m, ToolMessage)]
     assert "already stopped" in tms[-1].content
+
+
+def test_loop_guard_by_default_never_asks_and_ends_a_stuck_turn():
+    guard = LoopGuard(lambda: "same", exempt=set())
+    same = lambda: ai("", call("run_check", name="e2e"))
+    agent = _loop_agent([same() for _ in range(12)] + [ai("never reached")], guard)
+    out = agent.invoke({"messages": [{"role": "user", "content": "go"}]}, {"configurable": {"thread_id": "d"}})
+    assert "__interrupt__" not in out                                   # no question for the user
+    assert out["messages"][-1].content.startswith("STUCK:")             # the turn ended and says why
 
 
 def test_resource_locks_serialize_same_path_and_exclusive_builds():

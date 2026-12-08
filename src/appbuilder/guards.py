@@ -16,8 +16,8 @@ from collections import Counter, defaultdict, deque
 from pathlib import Path
 from typing import Any, Callable
 
-from langchain.agents.middleware import AgentMiddleware
-from langchain_core.messages import ToolMessage
+from langchain.agents.middleware import AgentMiddleware, hook_config
+from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.types import interrupt
 
 from .config import clean_env
@@ -150,7 +150,8 @@ class LoopGuard(AgentMiddleware):
     """
 
     def __init__(self, workspace_hash: Callable[[], str], *, progress: Callable[[], Any] = lambda: None,
-                 window: int = 20, repeats: int = 3, churn_nudge: int = 8, exempt: set[str] | None = None) -> None:
+                 window: int = 20, repeats: int = 3, churn_nudge: int = 8, exempt: set[str] | None = None,
+                 stuck_after: int = 3, on_stuck: Callable[[str], Any] | None = None, ask_user: bool = False) -> None:
         super().__init__()
         self.workspace_hash, self.progress = workspace_hash, progress
         self.history: deque[tuple[str, str, str]] = deque(maxlen=window)  # (call fp, result hash, workspace hash)
@@ -161,10 +162,42 @@ class LoopGuard(AgentMiddleware):
         self.edits: Counter[str] = Counter()
         self._progress_at_edit: dict[str, Any] = {}
         self.caught: list[dict[str, Any]] = []
+        self.blocked_streak, self.stuck_after = 0, stuck_after   # refused calls in a row with no code change
+        self.ask_user = ask_user
+        self.on_stuck = on_stuck or (lambda reason: None)
+        self._streak_ws: str | None = None
 
     @property
     def name(self) -> str:
         return "LoopGuard"
+
+    def _blocked(self, tool: str, ws: str) -> None:
+        if ws != self._streak_ws:
+            self.blocked_streak, self._streak_ws = 0, ws
+        self.blocked_streak += 1
+        self._last_blocked = tool
+
+    def _stop_if_stuck(self) -> dict | None:
+        """End the builder's turn instead of letting it retry refused calls forever (it did, ~200 times)."""
+        if self.blocked_streak < self.stuck_after:
+            return None
+        tool = getattr(self, "_last_blocked", "a call")
+        self.blocked_streak = 0
+        self.caught.append({"tool": tool, "stage": "stuck"})
+        reason = f"kept repeating `{tool}` with no change to the code"
+        self.on_stuck(reason)
+        return {"messages": [AIMessage(content=(
+            f"STUCK: I {reason}, so I stopped instead of looping. What I was trying to fix is in the last failing "
+            "verification. Next: try a different approach (a stronger model may take over), or ask the user to "
+            "simplify or defer the requirement."))], "jump_to": "end"}
+
+    @hook_config(can_jump_to=["end"])
+    def before_model(self, state, runtime):
+        return self._stop_if_stuck()
+
+    @hook_config(can_jump_to=["end"])
+    async def abefore_model(self, state, runtime):
+        return self._stop_if_stuck()
 
     def _fp(self, tc) -> str:
         return hashlib.sha256(f"{tc['name']}|{_norm(tc.get('args'))}".encode()).hexdigest()[:16]
@@ -175,6 +208,7 @@ class LoopGuard(AgentMiddleware):
             return None
         fp, ws = self._fp(tc), self.workspace_hash()
         if (fp, ws) in self._denied:
+            self._blocked(tc["name"], ws)
             return ToolMessage(
                 content=(f"Blocked: the user already stopped this looping `{tc['name']}` call and nothing in the workspace "
                          "changed. Do NOT call it again; try a completely different approach or stop and report the blocker."),
@@ -184,15 +218,20 @@ class LoopGuard(AgentMiddleware):
         if len(same) >= self.repeats - 1 and len(set(same)) == 1:
             if fp in self.warned:
                 self.caught.append({"tool": tc["name"], "stage": "escalated"})
-                answer = interrupt({"type": "loop", "tool": tc["name"], "args": tc.get("args"),
-                                    "message": "The builder keeps repeating the same call with the same result and no change to the code."})
+                # Not a question for the user: refuse it ourselves. Repeated refusals end the turn (stuck stop),
+                # and the builder boost takes over. Set ask_user_on_loops to get the old prompt back.
+                answer = (interrupt({"type": "loop", "tool": tc["name"], "args": tc.get("args"),
+                                     "message": "The builder keeps repeating the same call with the same result and no change to the code."})
+                          if self.ask_user else None)
                 if not (isinstance(answer, dict) and answer.get("allow")):
                     self._denied.add((fp, ws))
+                    self._blocked(tc["name"], ws)
                     return ToolMessage(content="Stopped by the user: this call was looping. Change strategy: re-read the failing evidence and re-plan.",
                                        tool_call_id=tc["id"], name=tc["name"], status="error")
                 self.warned.discard(fp)
                 return None
             self.warned.add(fp)
+            self._blocked(tc["name"], ws)
             self.caught.append({"tool": tc["name"], "stage": "warned"})
             return ToolMessage(
                 content=(f"Skipped: this is the {self.repeats}rd identical `{tc['name']}` call with the same result and no change to the "
@@ -220,8 +259,9 @@ class LoopGuard(AgentMiddleware):
                 result.content = f"{content}\n\nNote: {path} has been edited {n} times with no progress at the gate. Step back: re-read the failing check's evidence before editing it again."
             elif n >= 2 * self.churn_nudge:
                 self.caught.append({"tool": "edit_churn", "path": path, "stage": "escalated"})
-                answer = interrupt({"type": "edit_churn", "path": path, "edits": n,
-                                    "message": f"{path} has been edited {n} times without the checks improving."})
+                answer = (interrupt({"type": "edit_churn", "path": path, "edits": n,
+                                     "message": f"{path} has been edited {n} times without the checks improving."})
+                          if self.ask_user else None)
                 if isinstance(answer, dict) and answer.get("allow"):
                     self.edits[path] = 0
                 else:

@@ -1,0 +1,53 @@
+"""When the builder struggles: stop a loop for good, and switch to a stronger model."""
+from types import SimpleNamespace
+
+from appbuilder.config import ModelSettings
+from appbuilder.guards import LoopGuard
+from appbuilder.models import ModelBoost
+
+
+def _req(name="read_file", path="/app/src/page.tsx"):
+    return SimpleNamespace(tool_call={"name": name, "id": "1", "args": {"file_path": path}})
+
+
+def test_refused_repeats_end_the_builders_turn_and_report_stuck():
+    stuck = []
+    g = LoopGuard(workspace_hash=lambda: "same", on_stuck=stuck.append, stuck_after=3)
+    g._denied.add((g._fp(_req().tool_call), "same"))       # the user already said stop to this call
+    for _ in range(2):
+        assert "Blocked" in g._before(_req()).content
+        assert g.before_model({}, None) is None             # not yet
+    g._before(_req())
+    out = g.before_model({}, None)                          # third refusal in a row: end the turn
+    assert out["jump_to"] == "end" and out["messages"][0].content.startswith("STUCK:")
+    assert stuck and "read_file" in stuck[0]
+    assert g.before_model({}, None) is None                 # streak cleared after stopping
+
+
+def test_a_code_change_resets_the_streak():
+    ws = {"v": "a"}
+    g = LoopGuard(workspace_hash=lambda: ws["v"], stuck_after=3)
+    g._denied.add((g._fp(_req().tool_call), "a"))
+    g._before(_req()); g._before(_req())
+    ws["v"] = "b"                                           # the builder changed something
+    g._denied.add((g._fp(_req().tool_call), "b"))
+    g._before(_req())
+    assert g.before_model({}, None) is None
+
+
+def test_boost_switches_model_only_after_repeated_failures_and_resets_per_turn():
+    seen = []
+    boost = ModelBoost(ModelSettings(model="deepseek/deepseek-v4-pro"), after_failures=2, on_change=seen.append)
+    boost._model = "STRONG"                                  # don't build a real client in a unit test
+
+    class Req:
+        def __init__(self, model): self.model = model
+        def override(self, **kw): return Req(kw["model"])
+
+    run = lambda: boost.wrap_model_call(Req("cheap"), lambda r: r.model)
+    boost.note_verdict(False); assert run() == "cheap"
+    boost.note_verdict(True); boost.note_verdict(False); assert run() == "cheap"   # a pass resets the count
+    boost.note_verdict(False); assert run() == "STRONG" and seen == ["2 failed verifications in a row"]
+    boost.reset(); assert run() == "cheap"
+    boost.activate("the builder got stuck: x"); assert run() == "STRONG"
+    assert ModelBoost(None).activate("x") is None                # no strong model configured: stays cheap

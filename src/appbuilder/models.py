@@ -103,3 +103,46 @@ def role_stack(
         # Only idempotent tools are retried; deploys, migrations, provisioning never are (A#4).
         mw.append(ToolRetryMiddleware(max_retries=2, tools=idem))
     return model, mw
+
+
+class ModelBoost(AgentMiddleware):
+    """Cheap by default, stronger when it struggles. Swaps the role's model for a stronger one after
+    `after_failures` failed verifications in a row, or when the loop guard stops a stuck builder. Reset at
+    the start of each turn so the cheap model always gets the first try."""
+
+    def __init__(self, strong: "ModelSettings | None", *, after_failures: int = 2, on_change=None) -> None:
+        super().__init__()
+        self.strong, self.after, self.on_change = strong, after_failures, on_change or (lambda reason: None)
+        self._model: BaseChatModel | None = None
+        self.active, self.reason, self.failures = False, "", 0
+
+    @property
+    def name(self) -> str:
+        return "ModelBoost"
+
+    def note_verdict(self, passed: bool) -> None:
+        self.failures = 0 if passed else self.failures + 1
+        if not passed and self.failures >= self.after:
+            self.activate(f"{self.failures} failed verifications in a row")
+
+    def activate(self, reason: str) -> None:
+        if self.active or self.strong is None:
+            return
+        self.active, self.reason = True, reason
+        self.on_change(reason)
+
+    def reset(self) -> None:
+        self.active, self.reason, self.failures = False, "", 0
+
+    def _swap(self, request):
+        if not self.active:
+            return request
+        if self._model is None:
+            self._model = chat_model(self.strong)
+        return request.override(model=self._model)
+
+    def wrap_model_call(self, request, handler):
+        return handler(self._swap(request))
+
+    async def awrap_model_call(self, request, handler):
+        return await handler(self._swap(request))

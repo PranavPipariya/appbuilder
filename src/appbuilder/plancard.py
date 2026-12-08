@@ -22,8 +22,8 @@ if TYPE_CHECKING:
 
 from .ui_live import ACCENT, block  # noqa: E402  (opencode palette)
 LETTERS = "abcd"
-REVIEW_HELP = ("[dim]approve · q2 b change choice 2 · x2 pick/unpick extra 2 · d1 design 1 · a3: <text> edit assumption 3 · -a3 reject it · "
-               "+a3 restore it · -c2 drop core feature 2 · +s1 add stretch feature 1 · cancel[/]")
+REVIEW_HELP = ("[dim]approve to build · q1 b change a choice · x2 add an extra · d2 other design · -a3 drop an "
+               "assumption · a3: <text> rewrite it · details full plan · cancel[/]")
 
 
 class TerminalAnswerer:
@@ -46,14 +46,16 @@ class TerminalAnswerer:
             return Answer(c, you_decide=True)
         return Answer(c, free_text=raw)
 
-    def render(self, card: PlanCard, review: Review) -> Panel:
+    def render(self, card: PlanCard, review: Review, *, full: bool = False) -> Panel:
+        """Compact by default (titles and picks, one line each); `details` shows every statement."""
         d = card.draft
-        parts: list = [Text.from_markup(f"[bold]Goal:[/] {E(d.goal)}")]
+        cut = (lambda t, n=72: t) if full else (lambda t, n=72: t if len(t) <= n else t[: n - 1].rstrip() + "…")
+        parts: list = [Text.from_markup(f"[bold]{E(d.goal)}[/]")]
         if d.stated:
             t = Table(show_header=False, box=None, padding=(0, 1))
             for r in d.stated:
-                t.add_row("•", f"{E(r.title)} [dim]— {E(r.statement)}[/]")
-            parts += [Text.from_markup("\n[bold]What you asked for[/]"), t]
+                t.add_row("[#7fd88f]•[/]", f"{E(r.title)}" + (f" [dim]— {E(r.statement)}[/]" if full else ""))
+            parts += [Text.from_markup("\n[bold]What you'll get[/]"), t]
         if card.answers:
             t = Table(show_header=False, box=None, padding=(0, 1))
             for a in card.answers:
@@ -64,24 +66,33 @@ class TerminalAnswerer:
             for i, c in enumerate(card.result.choices, 1):
                 picked = review.choices.get(c.id, c.recommended)
                 label = picked if isinstance(picked, str) else c.options[max(0, min(picked, len(c.options) - 1))].label
-                others = " · ".join(f"{LETTERS[j]}) {E(o.label)}" for j, o in enumerate(c.options) if (isinstance(picked, str) or j != picked))
-                t.add_row(f"[{ACCENT}]q{i}[/]", f"{E(c.topic)}: [bold]{E(label)}[/] [dim]— or {others}[/]")
-            parts += [Text.from_markup("\n[bold]Choices I made[/] [dim](reversible; change any with q<n> <letter>)[/]"), t]
+                others = " · ".join(f"{LETTERS[j]}) {E(cut(o.label, 34))}" for j, o in enumerate(c.options) if (isinstance(picked, str) or j != picked))
+                t.add_row(f"[{ACCENT}]q{i}[/]", f"{E(c.topic)}: [bold]{E(cut(label, 48))}[/] [dim]— or {others}[/]")
+            parts += [Text.from_markup("\n[bold]Decided for you[/] [dim](change with q<n> <letter>)[/]"), t]
         assumptions = card.assumptions()
-        if assumptions:
+        if assumptions and full:
             t = Table(show_header=False, box=None, padding=(0, 1))
             for i, a in enumerate(assumptions, 1):
                 text = review.edited_assumptions.get(i - 1, a.statement)
                 style = "strike dim" if (i - 1) in review.rejected_assumptions else ""
                 t.add_row(f"[{ACCENT}]a{i}[/]", Text.from_markup(f"{E(a.title)} [dim]— {E(text)}[/]" + ("  [#e06c75](rejected)[/]" if style else ""), style=style))
-            parts += [Text.from_markup("\n[bold]Assumptions[/] [dim](edit or reject any)[/]"), t]
+            parts += [Text.from_markup("\n[bold]Assumed[/] [dim](edit or reject any)[/]"), t]
+        elif assumptions:
+            line = Text("")
+            for i, a in enumerate(assumptions, 1):
+                rejected = (i - 1) in review.rejected_assumptions
+                if i > 1:
+                    line.append("  ·  ", style="#3c3c3c")
+                line.append(f"a{i} ", style=ACCENT)
+                line.append(a.title, style="strike #808080" if rejected else "")
+            parts += [Text.from_markup("\n[bold]Assumed[/] [dim](-a<n> to drop one · details to read them)[/]"), line]
         extras = card.extras()
         if extras:
             t = Table(show_header=False, box=None, padding=(0, 1))
             for i, x in enumerate(extras, 1):
                 mark = "[#7fd88f]✓[/]" if (i - 1) in review.extras else "○"
-                t.add_row(f"[{ACCENT}]x{i}[/]", f"{mark} {E(x.title)} [dim]— {E(x.why)}[/]")
-            parts += [Text.from_markup("\n[bold]Optional extras[/] [dim](none selected; nothing extra is built unless you pick it)[/]"), t]
+                t.add_row(f"[{ACCENT}]x{i}[/]", f"{mark} {E(x.title)}" + (f" [dim]— {E(x.why)}[/]" if full else ""))
+            parts += [Text.from_markup("\n[bold]Optional extras[/] [dim](nothing extra is built unless you pick it: x<n>)[/]"), t]
         if d.reference:
             t = Table(show_header=False, box=None, padding=(0, 1))
             for i, f in enumerate(d.reference.core, 1):
@@ -95,7 +106,8 @@ class TerminalAnswerer:
             t = Table(show_header=False, box=None, padding=(0, 1))
             for i, dd in enumerate(d.design_directions, 1):
                 mark = f"[{ACCENT}]●[/]" if (i - 1) == review.design else "○"
-                t.add_row(f"[{ACCENT}]d{i}[/]", f"{mark} [bold]{E(dd.name)}[/] [dim]— {E(dd.description)}; {E(dd.palette)}; {E(dd.type_hint)}[/]")
+                detail = f"{dd.description}; {dd.palette}; {dd.type_hint}" if full else dd.description
+                t.add_row(f"[{ACCENT}]d{i}[/]", f"{mark} [bold]{E(dd.name)}[/] [dim]— {E(cut(detail, 70))}[/]")
             parts += [Text.from_markup("\n[bold]Design direction[/]"), t]
         missing = [k for k in d.required_keys if k.env_var not in review.keys_provided]
         if missing:
@@ -103,7 +115,7 @@ class TerminalAnswerer:
                                           "\n".join(f"  • {E(k.feature)}: no {E(k.env_var)} ({E(k.provider)})" for k in missing)))
         routes = E(", ".join(r.path for r in d.contract.routes))
         parts.append(Text.from_markup(f"\n[bold]Pages[/] [dim]{routes}[/]"))
-        return block(Group(*parts), title="plan · nothing is built until you approve", title_align="left", border_style=ACCENT)
+        return block(Group(*parts), title="Your plan · nothing is built until you approve", title_align="left", border_style=ACCENT)
 
     async def review(self, card: PlanCard) -> Review:
         review = Review(approved=False)
@@ -114,11 +126,15 @@ class TerminalAnswerer:
                 review.keys_provided.add(k.env_var)
         n_assume, n_extra = len(card.assumptions()), len(card.extras())
         ref = card.draft.reference
+        full = False
         while True:
-            self.s.console.print(self.render(card, review))
+            self.s.console.print(self.render(card, review, full=full))
             self.s.console.print(Text.from_markup(REVIEW_HELP))
             raw = (await self.s.ask("approve, or change something")).strip()
             low = raw.lower()
+            full = low in ("details", "detail", "more", "full")
+            if full:
+                continue
             if low in ("approve", "ok", "yes", "y", "go", "lgtm"):
                 review.approved = True
                 return review
