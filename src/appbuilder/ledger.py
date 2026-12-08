@@ -228,7 +228,7 @@ class Ledger:
         """Approved entries with no check: shown as verification gaps (brief §5.3)."""
         return [e for e in self.by_status("approved") if not e.checks]
 
-    def render(self, *, include_rejected: bool = False) -> str:
+    def render(self, *, include_rejected: bool = False, gap_label: str = "VERIFICATION GAPS (approved, no check yet)") -> str:
         """Compact rendering injected into every model call (LedgerInjection)."""
         lines = [f"<intent_ledger version={self.version} turn={self.turn}>"]
         groups: list[tuple[str, list[Entry]]] = [
@@ -249,7 +249,7 @@ class Ledger:
                 conflicts = f" CONFLICTS={' | '.join(e.conflicts)}" if e.conflicts else ""
                 lines.append(f"  {e.id} [{e.category}/{e.source}/{e.reversibility}] {e.title}: {e.statement}{checks}{extra}{conflicts}")
         if gaps := self.gaps():
-            lines.append(f"VERIFICATION GAPS (approved, no check yet): {', '.join(e.id for e in gaps)}")
+            lines.append(f"{gap_label}: {', '.join(e.id for e in gaps)}")
         lines.append("</intent_ledger>")
         return "\n".join(lines)
 
@@ -355,18 +355,20 @@ class LedgerInjection(AgentMiddleware):
         *,
         contract_path: Path | None = None,
         extra: Callable[[], str] | None = None,
+        gap_label: str | None = None,
     ) -> None:
         super().__init__()
         self.ledger = ledger
         self.contract_path = contract_path
         self.extra = extra
+        self.gap_label = gap_label
 
     @property
     def name(self) -> str:
         return "LedgerInjection"
 
     def _message(self) -> HumanMessage:
-        parts = [self.ledger.render()]
+        parts = [self.ledger.render(**({"gap_label": self.gap_label} if self.gap_label else {}))]
         if self.contract_path and self.contract_path.is_file():
             text = self.contract_path.read_text().strip()
             if text:

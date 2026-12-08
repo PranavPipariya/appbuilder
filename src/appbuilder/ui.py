@@ -36,7 +36,7 @@ from .scope import Scope, ScopeGuard, resolve_edit
 from .escalate import Escalation
 from .explorer import explore, judge_screens
 from .deploy.flow import DeployFlow
-from .kits import enable as enable_kits
+from .kits import compose_env, enable as enable_kits
 from .redact import REDACTOR
 from .stack import Stack, StackError
 from .supervise import Supervisor
@@ -444,11 +444,16 @@ class Session:
                                "deferred": len(made.get("deferred", []))})
             self.console.print(Text.from_markup(
                 f"[#7fd88f]✓ plan approved[/] · ledger {self.ledger.summary()} · contract frozen at checks time"))
+            env_before = compose_env(self.project)
             new_kits = await asyncio.to_thread(enable_kits, self.project, self.ledger, third_party=bool(card.draft.required_keys))
             if new_kits:
-                self.console.print(Text.from_markup(f"[dim]  kits on: {', '.join(new_kits)} (guides added to project memory)[/]"))
-                with self.console.status("starting the services these features need…"):
+                # Restart only when containers actually change (a new service or a new setting). Realtime, for
+                # one, runs on the existing database: restarting cost 3.5 minutes for nothing.
+                if compose_env(self.project) != env_before:
+                    self.console.print(Text.from_markup(f"[dim]  kits on: {', '.join(new_kits)} · starting the services they need…[/]"))
                     await asyncio.to_thread(self.stack.up, lambda m: None)
+                else:
+                    self.console.print(Text.from_markup(f"[dim]  kits on: {', '.join(new_kits)} (no restart needed)[/]"))
             approved = True
         except asyncio.CancelledError:
             self.console.print("[#f5a742]■ planning interrupted; nothing was recorded[/]")

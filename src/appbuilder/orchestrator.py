@@ -17,7 +17,7 @@ from .sandbox import ask_user
 from deepagents.backends import CompositeBackend, FilesystemBackend, StateBackend
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage, ToolMessage
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from .builder import build_builder_subagent
@@ -28,7 +28,7 @@ from .models import role_stack
 from .stack import Stack
 from .supervise import Supervisor, service_tools
 from .trace import BudgetGuard, Tracer
-from .verifier import DoneGate, Verdict, build_verifier_subagents
+from .verifier import DoneGate, Verdict, build_verifier_subagents, nothing_built
 from .workspace import Project
 
 ORCHESTRATOR_PROMPT = """You are the orchestrator of an app builder that runs in the user's terminal.
@@ -93,6 +93,36 @@ ORCHESTRATOR_IDEMPOTENT_TOOLS = (
     "glob",
     "grep",
 )
+
+
+class BuildFirst(AgentMiddleware):
+    """Harness-enforced order: until the builder has changed something in the first turn, every delegation
+    goes to the builder. Twice an orchestrator spent ~10 minutes asking the verifier to "author checks first"
+    on an empty template; prompting alone didn't stop it."""
+
+    def __init__(self, project: Project) -> None:
+        super().__init__()
+        self.project = project
+
+    @property
+    def name(self) -> str:
+        return "BuildFirst"
+
+    def _refuse(self, tc) -> ToolMessage | None:
+        if tc["name"] != "task":
+            return None
+        sub = (tc.get("args") or {}).get("subagent_type")
+        if sub == "builder" or not nothing_built(self.project):
+            return None
+        return ToolMessage(content=("Refused: nothing has been built yet. Call `builder` now with the approved plan; "
+                                    "checks are written during verification, after the build."),
+                           tool_call_id=tc["id"], name="task", status="error")
+
+    def wrap_tool_call(self, request, handler):
+        return self._refuse(request.tool_call) or handler(request)
+
+    async def awrap_tool_call(self, request, handler):
+        return self._refuse(request.tool_call) or await handler(request)
 
 
 def spec_tester_prompt() -> str:
@@ -238,6 +268,7 @@ async def build_orchestrator(
     )
     ledger_inj = LedgerInjection(
         ledger,
+        gap_label="NO CHECK YET (normal before the first verification; the tester writes them during verification, after the build)" if settings.check_mode == "spec_tester" else None,
         contract_path=project.harness / "acceptance" / "contract.json",
     )
     profile_line = ""
@@ -252,6 +283,8 @@ async def build_orchestrator(
         *ledger_tools(ledger, "orchestrator", allow=("view",)),
     ]
     orch_mw: list[AgentMiddleware] = [steering, *([] if settings.off("ledger_injection") else [ledger_inj])]
+    if settings.check_mode == "spec_tester" and isinstance(verifier_bundle.runner, VerificationRunner):
+        orch_mw.append(BuildFirst(project))   # stand-in runners in unit tests never build anything
     if done_gate_enabled:
         orch_mw.append(verifier_bundle.done_gate)
     if escalation is not None:

@@ -211,6 +211,7 @@ def build_builder_subagent(
     post_edit = PostEditCheck(sandbox, enabled=post_edit_enabled)
     ledger_inj = LedgerInjection(
         ledger,
+        gap_label="NO CHECK YET (normal before the first verification; the tester writes them during verification, after the build)" if settings.check_mode == "spec_tester" else None,
         contract_path=project.harness / "acceptance" / "contract.json",
     )
 

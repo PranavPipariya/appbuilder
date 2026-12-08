@@ -1024,6 +1024,7 @@ def build_verifier_subagents(
     verify_repeat = VerifierRepeatGuard("Verdict", max_repeats=2)
     verify_ledger_inj = LedgerInjection(
         ledger,
+        gap_label="NO CHECK YET (normal before the first verification; the tester writes them during verification, after the build)" if settings.check_mode == "spec_tester" else None,
         contract_path=project.harness / "acceptance" / "contract.json",
     )
 

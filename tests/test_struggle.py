@@ -79,3 +79,16 @@ def test_verification_refuses_to_run_on_the_bare_template(tmp_path):
     assert nothing_built(p)                                   # turn 0, template untouched
     (p.app / "src" / "app" / "page.tsx").write_text("export default function P() { return <h1>Rooms</h1> }\n")
     assert not nothing_built(p)                               # the builder changed something
+
+
+def test_harness_sends_the_first_delegation_to_the_builder(tmp_path):
+    from appbuilder.orchestrator import BuildFirst
+    from appbuilder.workspace import Project
+    p = Project.create("order", root=tmp_path)
+    bf = BuildFirst(p)
+    call = lambda sub: {"name": "task", "id": "1", "args": {"subagent_type": sub, "description": "x"}}
+    assert "Refused" in bf._refuse(call("verifier")).content                 # nothing built: verifier refused
+    assert "Refused" in bf._refuse(call("verifier_author")).content
+    assert bf._refuse(call("builder")) is None
+    (p.app / "src" / "app" / "page.tsx").write_text("export default function P() { return null }\n")
+    assert bf._refuse(call("verifier")) is None                              # once something exists, verify freely
