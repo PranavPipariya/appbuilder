@@ -82,9 +82,14 @@ def predeploy_gate(project: Project, report: RunReport | None) -> GateResult:
             failing = [c for c in report.checks if c.status != "pass"]
             missing = list(report.missing_ledger_checks)
             if failing:
-                warnings.append(f"{len(failing)} check(s) failing: " + ", ".join(f"{c.id} {c.title[:40]}" for c in failing[:4]))
+                warnings.append(f"{len(failing)} check(s) failing: " + ", ".join(c.title[:50] for c in failing[:4]))
             if missing:
-                warnings.append(f"{len(missing)} requirement(s) not proven yet: " + ", ".join(missing[:8]) + (" …" if len(missing) > 8 else ""))
+                try:
+                    _led = Ledger(project.harness / "intent")
+                    names = [(_led.entries[m].title if m in _led.entries else m) for m in missing]
+                except Exception:
+                    names = list(missing)
+                warnings.append(f"{len(missing)} feature(s) not tested yet: " + ", ".join(names[:8]) + (" …" if len(names) > 8 else ""))
             if not failing and not missing:
                 warnings.append("the latest verification did not fully pass (see /checks)")
         # Security evidence: negative checks (contract mode) or, in spec-tester mode, the checks proving the
@@ -214,13 +219,13 @@ class DeployFlow:
         migrations = sorted(p.name for p in (self.project.app / "drizzle").glob("*.sql"))
         self.say("\n".join([
             "First deploy — these decisions must not be guessed:",
-            "  target      fly (recommended: the image verified locally is the image that ships) · vercel (native Next.js previews)",
+            "  target      vercel (recommended: tested end to end) · fly (not tested yet)",
             "  database    Neon Postgres 18, one branch per preview",
             f"  secrets     {', '.join(self.project.secrets()) or 'none'} (names only; values go straight to the provider)",
             f"  migrations  {len(migrations)} file(s), applied on deploy; dry-run on a throwaway branch first",
             f"  privacy     {privacy[0] if privacy else 'no privacy rule in the ledger — consider adding one before going live'}",
         ]))
-        target = (await self.ask("Target? fly / vercel (this is irreversible, so it waits for you)")).strip().lower()
+        target = (await self.ask("Where should it go live? vercel / fly (Enter for vercel)")).strip().lower() or "vercel"
         if target not in ("fly", "vercel"):
             self.say("Deploy cancelled: no target chosen.")
             return None
@@ -249,8 +254,8 @@ class DeployFlow:
         if not gate.ok:
             return DeployOutcome(False, "gate", "Pre-deploy gate failed: " + "; ".join(gate.problems))
         if gate.warnings:
-            self.say("◐ not everything is proven yet:\n" + "\n".join(f"  • {w}" for w in gate.warnings))
-            if not (await self.ask("Deploy anyway? The build and boot passed; the items above aren't proven. [y/N]")).strip().lower().startswith("y"):
+            self.say("◐ not everything is tested yet:\n" + "\n".join(f"  • {w}" for w in gate.warnings))
+            if not (await self.ask("Deploy anyway? It builds and starts fine; the items above just aren't tested. [y/N]")).strip().lower().startswith("y"):
                 return DeployOutcome(False, "gate", "Not deployed: finish verification first (type 'keep going'), or /deploy and answer y.")
         if gate.save_first:
             sha_saved = await asyncio.to_thread(self.project.commit_turn, "interrupted build, saved for deploy (verified files)")
@@ -295,29 +300,46 @@ class DeployFlow:
                                         lambda: neon.create_branch(db["project_id"], f"preview-{nm}", db["branch_id"]))
         await asyncio.to_thread(self.migrate_fn, self.stack, pv_db["uri"])
         preview_key = f"preview:{target.name}:{tag}"
-        pv = await asyncio.to_thread(j.run, preview_key, "deploy_preview", {"sha": sha},
-                                     lambda: target.deploy_preview(self.project, sha, pv_db["uri"]).__dict__)
-        preview = Env(**pv)
-        ok, summary = await asyncio.to_thread(self.smoke_fn, self.stack, preview.url)
-        await asyncio.to_thread(self.cleanup_fn, pv_db["uri"])
-        protected = not ok and target.name == "vercel" and await asyncio.to_thread(vercel_protected, preview.url)
-        if protected:
-            # Vercel's default Deployment Protection puts previews behind a Vercel login. Say so; don't
-            # pretend the preview passed. The production URL is public and gets smoke-tested after approval.
-            self.say(f"◐ preview {preview.url} is behind Vercel's login (Deployment Protection), so it can't be "
-                     "smoke-tested from here. The same commit passed in the clean local production build; "
-                     "production will be smoke-tested right after you approve.")
+        first = False
+        try:
+            pv = await asyncio.to_thread(j.run, preview_key, "deploy_preview", {"sha": sha},
+                                         lambda: target.deploy_preview(self.project, sha, pv_db["uri"]).__dict__)
+        except DeployError as e:
+            if "first deployment" not in str(e) and "no deployments yet" not in str(e):
+                raise
+            first = True   # F105: Vercel assigns a project's first deployment to Production; no preview is possible
+        if first:
+            await asyncio.to_thread(j.run, f"neon:preview-del:{pv_db['branch_id']}", "delete_branch", {"branch": pv_db["branch_id"]},
+                                    lambda: neon.delete_branch(db["project_id"], pv_db["branch_id"]))
+            preview, ok, protected = None, True, False
+            self.say("◐ this is the app's first deploy, and Vercel sends a project's first deploy straight to production, so "
+                     "there's no preview this time. It passed the clean production build locally; the live site is "
+                     "smoke-tested right after you approve.")
         else:
-            self.say(f"{'✓' if ok else '✗'} preview {preview.url} · {summary}")
+            preview = Env(**pv)
+            ok, summary = await asyncio.to_thread(self.smoke_fn, self.stack, preview.url)
+            await asyncio.to_thread(self.cleanup_fn, pv_db["uri"])
+            protected = not ok and target.name == "vercel" and await asyncio.to_thread(vercel_protected, preview.url)
+            if protected:
+                # Vercel's default Deployment Protection puts previews behind a Vercel login. Say so; don't
+                # pretend the preview passed. The production URL is public and gets smoke-tested after approval.
+                self.say(f"◐ preview {preview.url} is behind Vercel's login (Deployment Protection), so it can't be "
+                         "smoke-tested from here. The same commit passed in the clean local production build; "
+                         "production will be smoke-tested right after you approve.")
+            else:
+                self.say(f"{'✓' if ok else '✗'} preview {preview.url} · {summary}")
 
         names = ", ".join(["DATABASE_URL", *self.project.secrets()])
         migrations = sorted(p.name for p in (self.project.app / "drizzle").glob("*.sql"))
+        verdict = ("none (first deploy goes straight to production)" if first else
+                   "PASS" if ok else "NOT SMOKE-TESTED (Vercel login)" if protected else "FAIL")
         answer = (await self.ask(
-            f"Deploy to production on {target.name}? env vars: {names} (values never shown) · database: apply "
-            f"{len(migrations)} migration file(s) to the production branch · irreversible: production data changes · "
-            f"preview verdict: {'PASS' if ok else 'NOT SMOKE-TESTED (Vercel login)' if protected else 'FAIL'}. [y/N]")).strip().lower()
+            f"Deploy to production on {target.name}? settings: {names} (values never shown) · database: apply "
+            f"{len(migrations)} migration file(s) to this app's own branch · production data changes · "
+            f"preview: {verdict}. [y/N]")).strip().lower()
         if (not ok and not protected) or not answer.startswith("y"):
-            await self._teardown(j, target, preview, preview_key, neon, db, pv_db)
+            if preview is not None:
+                await self._teardown(j, target, preview, preview_key, neon, db, pv_db)
             return DeployOutcome(False, "approval", "Not deployed to production." + ("" if ok else " The preview smoke test failed."), preview=preview)
 
         if target.name == "vercel":
@@ -328,7 +350,8 @@ class DeployFlow:
         ok, summary = await asyncio.to_thread(self.smoke_fn, self.stack, prod.url)
         await asyncio.to_thread(self.cleanup_fn, db["uri"])
         self.say(f"{'✓' if ok else '✗'} production {prod.url} · {summary}")
-        await self._teardown(j, target, preview, preview_key, neon, db, pv_db)
+        if preview is not None:
+            await self._teardown(j, target, preview, preview_key, neon, db, pv_db)
         if meta.get("domain") and ok:
             await self._domain(target, prod, meta["domain"])
         return DeployOutcome(ok, "production", f"Live at {prod.url}" if ok else f"Deployed, but the production smoke test failed: {summary}",
@@ -348,8 +371,8 @@ class DeployFlow:
         if not gate.ok:
             return DeployOutcome(False, "gate", "Pre-deploy gate failed: " + "; ".join(gate.problems))
         if gate.warnings:
-            self.say("◐ not everything is proven yet:\n" + "\n".join(f"  • {w}" for w in gate.warnings))
-            if not (await self.ask("Deploy anyway? The build and boot passed; the items above aren't proven. [y/N]")).strip().lower().startswith("y"):
+            self.say("◐ not everything is tested yet:\n" + "\n".join(f"  • {w}" for w in gate.warnings))
+            if not (await self.ask("Deploy anyway? It builds and starts fine; the items above just aren't tested. [y/N]")).strip().lower().startswith("y"):
                 return DeployOutcome(False, "gate", "Not deployed: finish verification first (type 'keep going'), or /deploy and answer y.")
         if gate.save_first:
             sha_saved = await asyncio.to_thread(self.project.commit_turn, "interrupted build, saved for deploy (verified files)")

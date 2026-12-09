@@ -523,8 +523,8 @@ def finish_card(*, ok: bool, preview: str | None, checks: tuple[int, int] | None
     body: list = [head, stats, Text("")]
     if preview and ok:
         body.append(Text.assemble(("open  ", MUTED), (preview, f"bold {ACCENT_SOFT}")))
-    if plan_rows:
-        body += [plan_checklist(plan_rows), Text("")]
+    if plan_rows:   # the features you asked for; details are summed up in the line above (F106)
+        body += [plan_checklist([r for r in plan_rows if r[2] != "built"]), Text("")]
     for f in (failures or [])[:4]:
         body.append(Text(f"• {f}", style=MUTED))
     body.append(Text(""))

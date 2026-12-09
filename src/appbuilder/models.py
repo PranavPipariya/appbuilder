@@ -52,6 +52,26 @@ def chat_model(ms: ModelSettings, *, model_name: str | None = None) -> ChatOpenR
     )
 
 
+def credit_left() -> float | None:
+    """Dollars this OpenRouter key can still spend: the smaller of the key's own limit and the account balance.
+    None when it can't be read. A run used to start on a nearly spent key and die mid-build (F103)."""
+    import json
+    import urllib.request
+    try:
+        key = load_openrouter_key()
+        get = lambda u: json.load(urllib.request.urlopen(urllib.request.Request(u, headers={"Authorization": f"Bearer {key}"}), timeout=10))["data"]
+        k = get("https://openrouter.ai/api/v1/key")
+        left = [k["limit_remaining"]] if k.get("limit_remaining") is not None else []
+        try:
+            c = get("https://openrouter.ai/api/v1/credits")
+            left.append(float(c["total_credits"]) - float(c["total_usage"]))
+        except Exception:
+            pass
+        return min(left) if left else None
+    except Exception:
+        return None
+
+
 class ModelCallTimeout(TimeoutError):
     pass
 

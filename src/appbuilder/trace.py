@@ -88,12 +88,15 @@ class Tracer:
         "'NoneType' object has no attribute 'candidates'")."""
         e = self.last_model_error
         low = e.lower()
-        if any(k in low for k in ("budget", "credits", "insufficient", "402", "payment", "401", "invalid api key", "unauthorized")):
+        if any(k in low for k in ("budget", "credits", "insufficient", "402", "payment", "401", "invalid api key", "unauthorized",
+                                  "limit exceeded", "key limit", "forbiddenresponse", "paymentrequired", "403")):   # F103
             reason = re.split(r"Error: ", e, maxsplit=1)[-1]
             reason = re.split(r"\s(?:Contact|Limit:|For more)", reason, maxsplit=1)[0].strip()[:240]
             if not reason.endswith("."):
                 reason += "."
-            return f"OpenRouter refused the model calls: {reason} Raise the limit or add credits at openrouter.ai, then try again."
+            hint = ("This key has a total spending limit; raise it (or make a new key) at openrouter.ai → Keys."
+                    if "key limit" in low or "per-api key" in low else "Raise the limit or add credits at openrouter.ai.")
+            return f"OpenRouter refused the model calls: {reason} {hint} Then type 'keep going'."
         return None
 
     def run_cost(self, role: str | None = None) -> float:

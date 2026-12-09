@@ -231,7 +231,7 @@ def test_unfinished_app_can_deploy_after_a_warning_but_a_broken_build_cannot(tmp
     r = _report(p, ok=False)
     r.missing_ledger_checks = ["I-02", "I-03"]
     g = predeploy_gate(p, r)
-    assert g.ok and any("not proven" in w for w in g.warnings)
+    assert g.ok and any("not tested" in w for w in g.warnings)
     r.static_ok = False
     assert not predeploy_gate(p, r).ok
 
@@ -289,3 +289,19 @@ def test_same_files_under_a_new_commit_still_count_as_verified(tmp_path):
     r.workspace_hash = git_workspace_hash(p.app)
     p.commit_turn("saved")
     assert predeploy_gate(p, r).ok
+
+
+def test_first_vercel_deploy_skips_the_preview_and_goes_to_production_on_approval(tmp_path):
+    """F105: Vercel refuses a preview as a project's first deployment."""
+    from appbuilder.deploy.targets import DeployError
+    p, led = _project(tmp_path)
+    t, n = FakeTarget(), FakeNeon()
+
+    def no_preview(*a, **k):
+        raise DeployError("Can't create a Preview deployment. This project has no deployments yet, and a project's first deployment is assigned to Production.")
+    t.deploy_preview = no_preview
+    flow, said, asked, *_ = _flow(p, led, ["vercel", "", "y"], target=t, neon=n, report=_report(p))
+    out = asyncio.run(flow.run())
+    assert out.ok and out.production is not None and "first deploy" in " ".join(said)
+    assert "preview: none" in asked[-1]
+    assert ("delete", f"preview-{p.head()[:7]}") in n.calls        # its database branch isn't left behind

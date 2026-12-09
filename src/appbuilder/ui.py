@@ -454,6 +454,8 @@ class Session:
 
     async def plan_turn(self, request: str) -> None:
         """Plan mode: intent stage → questions → plan card → approval → ledger + contract → build."""
+        if not await self._credit_ok():
+            return
         self.tracer.new_run()
         self.tracer.phase = "plan"
         self.phase = "plan"
@@ -573,7 +575,24 @@ class Session:
         return (f"[Edit scope — {plan.echo}. Ledger: {', '.join(plan.ledger_ids) or 'n/a'}. The builder may change only: "
                 f"{', '.join(allowed) or 'nothing'} (or call request_scope_expansion). Everything else must stay as it is.]\n{text}"), False
 
+    async def _credit_ok(self) -> bool:
+        """Stop before a turn on a spent key; warn when it's low (F103)."""
+        from .models import credit_left
+        left = await asyncio.to_thread(credit_left)
+        if left is None:
+            return True
+        if left <= 0.05:
+            self.console.print(Text.from_markup(
+                f"[#e06c75]✗ Your OpenRouter key has no money left (${left:.2f}).[/] Raise its limit or add credits at "
+                "openrouter.ai (Keys / Credits), then try again. Nothing was started."))
+            return False
+        if left < 2.0:
+            self.console.print(Text.from_markup(f"  [#f5a742]◐[/] [dim]OpenRouter key has ${left:.2f} left; a build can stop partway.[/]"))
+        return True
+
     async def run_turn(self, text: str, *, plan_build: bool = False) -> None:
+        if not await self._credit_ok():
+            return
         self.builder_boost.reset()   # the cheap model gets the first try every turn
         self._preview_announced = False
         self.tracer.new_run()
@@ -592,8 +611,12 @@ class Session:
                 self.console.print("[#f5a742]■ interrupted[/]")
                 return
             except Exception as e:
+                block_msg = self.tracer.provider_block()
+                if block_msg:
+                    self.console.print(Text.from_markup(f"[#e06c75]✗ {E(block_msg)}[/]"))
+                    return
                 to_plan = False
-                self.console.print(f"[dim]couldn't resolve the edit scope ({type(e).__name__}); continuing without one[/]")
+                self.console.print(f"[dim]couldn't work out exactly what to change ({type(e).__name__}); treating it as a change request[/]")
             if to_plan:
                 self.console.print(Text.from_markup(f"[dim]That's a new feature, so it goes through Plan mode first.[/]"))
                 await self.plan_turn(request)
@@ -671,7 +694,10 @@ class Session:
                     try:
                         self.activity = "reviewing the turn"
                         expansions = self.scope_guard.scope.expansions if self.scope_guard.scope else []
-                        outcome = None if self.settings.off("decision_report") else await review_turn(self.project, self.ledger, request=request, base=base, turn=turn,
+                        # The per-turn decision report is a developer view; in build-as-you-go it only runs on request
+                        # (/decisions) or in classic mode (F106: an empty "Reviewing the turn" after every build).
+                        quiet = self.settings.build_mode != "classic"
+                        outcome = None if (self.settings.off("decision_report") or quiet) else await review_turn(self.project, self.ledger, request=request, base=base, turn=turn,
                                                     settings=self.settings, tracer=self.tracer, expansions=expansions)
                         if outcome is not None:
                             self.console.print(render_report(json.loads(outcome.path.read_text()), top=3))
@@ -684,7 +710,7 @@ class Session:
             self.story.flush()
             self.live.running = False
             spent = self.tracer.run_cost()
-            if self._turn_verdicts:
+            if self._turn_verdicts and self.settings.build_mode == "classic":   # /checks shows it otherwise (F106)
                 v = self.latest_verdict or self._turn_verdicts[-1]
                 self.console.print()
                 self.console.print(render_results_table(v, ledger=self.ledger, turn_cost_usd=spent))
@@ -866,6 +892,15 @@ class Session:
                 f"  [dim]Building in {len(slices)} step{'s' if len(slices) != 1 else ''}, each one tried like a user would before the next: "
                 f"{E(' → '.join(sl.name for sl in slices))}[/]"))
             out = await run_loop(Deps(), slices, thread=thread)
+        elif re.fullmatch(r"(?i)\s*(keep going|continue|go on|carry on|finish( it)?|keep testing|test the rest|fix (it|them|these|everything))\W*\s*", text) \
+                and (untested := [i for i in core_ids(self.ledger) if i in set(getattr(load_latest_run_report(self.project.harness), "missing_ledger_checks", []) or [])
+                                  or self._failing_core(i)]):
+            core = [(i, self.ledger.entries[i].title, self.ledger.entries[i].statement) for i in untested]
+            slices = await make_slices(core, self._slice_model)
+            self.console.print(Text.from_markup(
+                f"  [dim]Testing what isn't proven yet, like a user would, and fixing only what fails: "
+                f"{E(' → '.join(sl.name for sl in slices))}[/]"))
+            out = await run_loop(Deps(), slices, thread=thread, check_only=True)
         else:
             brief = (f"The user asked: {text}\n\nMake that change (only that; keep existing visible text, labels and test "
                      "ids as they are unless the change is about them), keep typecheck clean, then stop with one line. "
@@ -890,6 +925,11 @@ class Session:
                 "  [#f5a742]◐[/] " + E(" · ".join(bits) or "not everything passed") +
                 "\n  [dim]type 'keep going' to fix these · /deploy works anyway (it lists what isn't tested)[/]"))
         await self._note_to_coordinator(text, f"Build finished: {'all checks pass' if out.ok else 'some items open'}; slices {out.slices}.")
+
+    def _failing_core(self, rid: str) -> bool:
+        v = self.latest_verdict
+        e = self.ledger.entries.get(rid)
+        return bool(v and e and any(c.id in e.checks and c.status != "pass" for c in v.checks))
 
     async def _slice_model(self, prompt: str) -> list[dict]:
         """Cheap grouping of core requirements into slices (intent role: Flash)."""

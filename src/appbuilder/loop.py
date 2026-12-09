@@ -103,7 +103,8 @@ def fix_brief(failed: list[tuple[str, str, str]], scope: str) -> str:
             f"or labels that other checks use. Then stop with one line.\n{lines}")
 
 
-async def run_loop(deps: Deps, slices: list[Slice], *, thread: str, edit_brief: str | None = None) -> Outcome:
+async def run_loop(deps: Deps, slices: list[Slice], *, thread: str, edit_brief: str | None = None,
+                   check_only: bool = False) -> Outcome:
     """Build the slices (or the one edit), checking as it goes; then the light final pass."""
     out = Outcome(ok=False)
     if edit_brief is not None:
@@ -112,11 +113,12 @@ async def run_loop(deps: Deps, slices: list[Slice], *, thread: str, edit_brief: 
             out.stopped = "provider"
             return out
     for i, sl in enumerate(slices):
-        deps.say(f"◆ Step {i + 1} of {len(slices)} · {sl.name}")
-        await deps.build(slice_brief(i, len(slices), sl, deps.titles(sl.ids), first=i == 0), thread)
-        if deps.refused():
-            out.stopped = "provider"
-            return out
+        deps.say(f"◆ {'Testing' if check_only else 'Step'} {i + 1} of {len(slices)} · {sl.name}")
+        if not check_only:     # "keep going" on a built app: test what isn't tested yet, fix only what fails (F104)
+            await deps.build(slice_brief(i, len(slices), sl, deps.titles(sl.ids), first=i == 0), thread)
+            if deps.refused():
+                out.stopped = "provider"
+                return out
         run = await deps.check_slice(sl.ids)
         if deps.refused():
             out.stopped = "provider"

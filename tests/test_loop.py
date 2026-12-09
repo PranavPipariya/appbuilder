@@ -112,3 +112,11 @@ def test_slices_from_a_model_and_without_one():
     assert [s.ids for s in got] == [["I-01"], ["I-02", "I-03"], ["I-04", "I-08"]]   # unknown ids dropped, rest kept
     plain = asyncio.run(make_slices(core, None))
     assert plain[0].ids == ["I-01"] and plain[-1].ids == ["I-08"] and sum(len(s.ids) for s in plain) == 5
+
+
+def test_keep_going_tests_without_rebuilding():
+    """F104: 'keep going' on a built app re-ran the final check and tested nothing new."""
+    d = Fake(checks=[CheckRun(passed=["UT-5"]), CheckRun(failed=[("UT-6", "I-06", "edit does not save")])])
+    out = asyncio.run(run_loop(d, SLICES, thread="t", check_only=True))
+    assert d.builds == [d.builds[0]] and "edit does not save" in d.builds[0]   # only the fix, no slice builds
+    assert any("Testing 1 of 2" in m for m in d.said)
