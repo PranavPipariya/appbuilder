@@ -707,6 +707,8 @@ class Session:
                     brief += ("\n\nThese checks failed at the last verification; fix their causes in the app too:\n- "
                               + "\n- ".join(fails))
         rounds, best, stale, limit, rechecks = 0, -1, 0, self.MAX_ROUNDS, 0
+        lv0 = self.latest_verdict
+        prev_failing = {c.id for c in lv0.checks if c.status != "pass"} if (lv0 is not None and not plan_build) else set()
         need_build = True
         while True:
             rounds += 1
@@ -728,6 +730,18 @@ class Session:
                 return
             failing = [c for c in (v.checks if v else []) if c.status != "pass"]
             layers_ok = v is not None and v.static_ok and v.boot_ok and v.hashes_ok and v.stub_scan_ok
+            # Same frozen check still failing after the builder changed the app: is the check itself wrong? (F67)
+            again = [c for c in failing if c.id in prev_failing]
+            if again and need_build:
+                from .tester import recheck_stuck_checks
+                self.live.who, self.live.activity = "Reviewer", "is re-checking checks that keep failing"
+                retired = await asyncio.to_thread(recheck_stuck_checks, self.project.harness, self.ledger, again,
+                                                  self.project.harness / "runs", settings=self.settings, tracer=self.tracer)
+                if retired:
+                    self.console.print(Text.from_markup(
+                        f"  [dim]↻ {len(retired)} check(s) were wrong, not the app ({', '.join(retired)}); the tester rewrites them[/]"))
+                    failing = [c for c in failing if c.id not in retired]
+            prev_failing = {c.id for c in failing}
             passed = sum(1 for c in (v.checks if v else []) if c.status == "pass")
             # Only requirements without a check yet: nothing for the builder to fix, the tester writes them next run.
             if not failing and layers_ok and rechecks < 3:

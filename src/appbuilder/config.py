@@ -45,7 +45,9 @@ def _default_models() -> dict[str, ModelSettings]:
     # Reliability first (9 Dec 2026, user): the orchestrator and builder run on DeepSeek V4 Pro (Flash had to be
     # boosted to Pro in most real runs anyway); planning stays on Flash, where it already works well.
     flash = ModelSettings(model="deepseek/deepseek-v4-flash", fallback="deepseek/deepseek-v4.1-flash")
-    builder_side = ModelSettings(model="deepseek/deepseek-v4-pro", fallback="deepseek/deepseek-v4-flash")
+    # Then (same day, user: "use a more reliable, expensive one"): the builder and coordinator move to Sonnet 5,
+    # boosting to Opus 5. DeepSeek V4 Pro had 4-5 minute calls and stopped mid-thought without editing (F65, F66).
+    builder_side = ModelSettings(model="anthropic/claude-sonnet-5", fallback="deepseek/deepseek-v4-pro")
     checker_side = ModelSettings(model="anthropic/claude-opus-5", fallback="anthropic/claude-sonnet-5")
     return {
         "orchestrator": builder_side,
@@ -63,7 +65,7 @@ def _default_models() -> dict[str, ModelSettings]:
 
 class Settings(BaseModel):
     models: dict[str, ModelSettings] = Field(default_factory=_default_models)
-    budget_cap_usd: float = 5.0   # per build; checking on Opus costs more than building
+    budget_cap_usd: float = 15.0   # per build; checking on Opus costs more than building
     question_timeout_s: int | None = 60  # None = off; Plan mode never times out
     playwright_workers: int = 2
     ask_before_commands: bool = False  # True = pause for approval on commands outside the allow-list
@@ -72,7 +74,7 @@ class Settings(BaseModel):
     # "contract": the original path, checks written before code from the frozen UI contract.
     check_mode: Literal["spec_tester", "contract"] = "spec_tester"
     # The builder starts cheap; after repeated failed verifications (or a stuck stop) it switches to this.
-    builder_boost_model: str | None = "anthropic/claude-sonnet-5"
+    builder_boost_model: str | None = "anthropic/claude-opus-5"
     boost_after_failed_verifications: int = 2
     test_env: bool = True
     llm_verifier: bool = False  # True: the verdict comes from an LLM reading the report (old path); default: from the report  # verify a production build on a fresh database, not the dev server

@@ -248,3 +248,23 @@ def test_dead_test_browser_ends_the_tester_instead_of_looping(tmp_path):
     run_spec_tester(SimpleNamespace(project=p), led, [led.entries[add]], env={"APP_URL": BASE_URL}, settings=Settings(),
                     tracer=Tracer(harness_dir=p.harness), model=model, runner=lambda *a, **k: (calls.append(1), dead())[1])
     assert len(calls) <= 4
+
+
+def test_a_frozen_check_that_keeps_failing_is_reviewed_and_retired_when_wrong(tmp_path):
+    """F67: checks that passed an email as the sign-up label could never pass, whatever the builder did."""
+    from appbuilder.tester import FailureReview, recheck_stuck_checks
+    p, led, (add, private, *_r) = _setup(tmp_path)
+    spec = p.harness / "acceptance" / "spec"
+    spec.mkdir(parents=True, exist_ok=True)
+    for cid, req in (("UT-01", add), ("UT-02", private)):
+        (spec / f"{cid.lower()}.spec.ts").write_text(f"test('{cid}', async () => {{ await signUp(page, 'a@b.test'); }});")
+        led.link_check(req, cid)
+    failing = [SimpleNamespace(id="UT-01", ledger_id=add, title="add", symptom="waitForURL timeout"),
+               SimpleNamespace(id="UT-02", ledger_id=private, title="private", symptom="other user saw the book")]
+    verdicts = {"UT-01": FailureReview(fault="check", reason="sign-up got an email as its label"),
+                "UT-02": FailureReview(fault="app", reason="the other user's list shows the book")}
+    retired = recheck_stuck_checks(p.harness, led, failing, p.harness / "runs", settings=Settings(),
+                                   tracer=Tracer(harness_dir=p.harness), reviewer=lambda req, probe, snap: verdicts[probe.id])
+    assert retired == ["UT-01"]
+    assert not (spec / "ut-01.spec.ts").exists() and (spec / "ut-02.spec.ts").exists()
+    assert "UT-01" not in led.entries[add].checks and "UT-02" in led.entries[private].checks

@@ -454,6 +454,44 @@ def _review_failure_llm(settings: Settings, tracer: Tracer, model: BaseChatModel
     return review
 
 
+def recheck_stuck_checks(harness: Path, ledger: Ledger, failing: list, evidence_root: Path, *, settings: Settings,
+                         tracer: Tracer, reviewer=None) -> list[str]:
+    """Frozen checks that keep failing after the builder changed the app get a second look (F67). The tester
+    once froze checks that passed an email where the sign-up helper wants a name, and one that clicked the
+    "Create an account" link text as if it were the button: no app change could ever make them pass. The reviewer
+    sees the requirement, the check's code, the error and the page when it failed; checks judged wrong are retired
+    (the tester writes a new one next verification). Returns the retired check ids."""
+    from .checks import retire_checks
+    review = reviewer or _review_failure_llm(settings, tracer, None)
+    retired: list[str] = []
+    for c in failing:
+        if not c.id.startswith("UT-") or not c.ledger_id or c.ledger_id not in ledger.entries:
+            continue
+        spec = harness / "acceptance" / "spec" / f"{c.id.lower()}.spec.ts"
+        if not spec.is_file():
+            continue
+        snap = ""
+        for ctx in evidence_root.rglob("error-context.md"):
+            if f"spec-{c.id.lower()}-" in str(ctx):
+                snap = ctx.read_text()[:6000]
+                break
+        code = spec.read_text()
+        body = code.split("test(", 1)[-1] if "test(" in code else code
+        probe = Probe(c.id, c.ledger_id, c.title, body[:3000], False, "fail", (c.symptom or "")[:800])
+        try:
+            verdict = review(ledger.entries[c.ledger_id], probe, snap)
+        except Exception as e:
+            tracer.write({"type": "check_recheck", "role": "check-review", "check": c.id, "error": f"{type(e).__name__}: {e}"[:200]})
+            continue
+        tracer.write({"type": "check_recheck", "role": "check-review", "check": c.id, "requirement": c.ledger_id,
+                      "fault": verdict.fault, "reason": verdict.reason[:400]})
+        if verdict.fault == "check":
+            ledger.unlink_check(c.ledger_id, c.id, by="check-review")
+            retire_checks(harness, [c.id])
+            retired.append(c.id)
+    return retired
+
+
 def freeze(harness: Path, ledger: Ledger, report: TesterReport, probes: dict[str, Probe], wanted: set[str],
            *, tracer: Tracer | None = None) -> TesterOutcome:
     """Turn reproducible probes into frozen, linked checks. The harness decides what reproduced."""
