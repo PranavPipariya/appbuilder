@@ -240,6 +240,7 @@ async def build_orchestrator(
     scope_guard=None,
     escalation=None,
     builder_boost=None,
+    parts: dict | None = None,
 ):
     project.ensure_memory()
     model, mw = role_stack(
@@ -327,6 +328,8 @@ async def build_orchestrator(
     if escalation is not None:
         orch_mw.append(escalation)
     orch_mw.extend(mw)
+    if parts is not None:   # the harness-run loop calls these directly (F62)
+        parts.update(builder=builder_bundle.spec, verifier=verifier_bundle.verify_spec)
     return create_deep_agent(
         model=model,
         tools=tools,

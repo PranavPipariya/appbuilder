@@ -119,6 +119,9 @@ class Session:
         self.phase = "build"
         self.run_started: float | None = None
         self.agent = None
+        self.parts: dict = {}          # builder spec + verifier runnable for the harness-run loop
+        self.checkpointer = None
+        self._builder_graph = None
         self.done_gate: DoneGate | None = None
         self.latest_verdict: Verdict | None = load_latest_verdict(project.harness)
         self._turn_verdicts: list[Verdict] = []
@@ -283,7 +286,9 @@ class Session:
                     scope_guard=self.scope_guard,
                     escalation=self.escalation,
                     builder_boost=self.builder_boost,
+                    parts=self.parts,
                 )
+                self.checkpointer = cp
                 ok = self.supervisor.last_boot is not None and self.supervisor.last_boot.ok
                 self.console.print(welcome_card(self.project.slug, preview=f"http://localhost:{self.project.meta['port']}" if ok else None,
                                                 ledger_summary=self.ledger.summary(), resumed=bool(self.ledger.entries),
@@ -553,7 +558,10 @@ class Session:
                     "  [dim]updates live as it's built; I'll tell you when it's checked[/]"))
         nudges = 0
         try:
-            while True:
+            if self._pipeline_ready():
+                await self._pipeline(text, turn, plan_build=plan_build)
+                completed = True
+            while not completed:
                 try:
                     await self._stream(payload)
                 except GraphRecursionError:
@@ -628,6 +636,115 @@ class Session:
                 )
             self.console.print(Text.from_markup(f"[dim]  ${spent:.4f} this turn · {time.time() - self.run_started:.0f}s[/]"))
             self.activity = "idle"
+
+    # ------------------------------------------------------------------ harness-run loop (F62)
+    # The model no longer decides what happens next. Build → verify → fix → verify is plain code here; models do
+    # what they're good at (writing code, testing like a user). A coordinator model choosing each step wrote its
+    # own test suites, handed work to an unguarded helper and looped on file searches (F59–F61).
+    MAX_ROUNDS = 6
+
+    def _pipeline_ready(self) -> bool:
+        v = self.parts.get("verifier") or {}
+        return (self.settings.check_mode == "spec_tester" and "runnable" in v and self.parts.get("builder") is not None
+                and self.checkpointer is not None)
+
+    def _builder(self):
+        if self._builder_graph is None:
+            from deepagents.middleware.patch_tool_calls import PatchToolCallsMiddleware
+            from langchain.agents import create_agent
+            spec = self.parts["builder"]
+            self._builder_graph = create_agent(spec["model"], system_prompt=spec["system_prompt"], tools=spec["tools"],
+                                               middleware=[*spec["middleware"], PatchToolCallsMiddleware()],
+                                               name="builder", checkpointer=self.checkpointer)
+        return self._builder_graph
+
+    async def _run_builder(self, brief: str, thread: str) -> str:
+        cfg = {"configurable": {"thread_id": thread}, "recursion_limit": 1000}
+        graph, payload = self._builder(), {"messages": [HumanMessage(content=brief)]}
+        self.live.who, self.live.activity = "Builder", "is writing the app"
+        self.tracer.write({"type": "pipeline_step", "role": "harness", "step": "build", "thread": thread})
+        while True:
+            try:
+                async for update in graph.astream(payload, cfg, stream_mode="updates"):
+                    for node, delta in (update or {}).items():
+                        if node == "__interrupt__" or not isinstance(delta, dict):
+                            continue
+                        for m in delta.get("messages") or []:
+                            self._render(m, node, "builder")
+            except GraphRecursionError:
+                self.console.print(Text.from_markup("  [dim]builder hit its step limit; checking what it has[/]"))
+                break
+            state = await graph.aget_state(cfg)
+            if not state.interrupts:
+                break
+            payload = await self._handle_interrupts(state.interrupts)
+        state = await graph.aget_state(cfg)
+        msgs = state.values.get("messages", []) if state and state.values else []
+        last = next((m for m in reversed(msgs) if isinstance(m, AIMessage) and isinstance(m.content, str) and m.content.strip()), None)
+        return last.content if last else ""
+
+    async def _run_verifier(self) -> str:
+        self.live.who, self.live.activity = "Verifier", "is checking it like a user would"
+        self.tracer.write({"type": "pipeline_step", "role": "harness", "step": "verify"})
+        out = await self.parts["verifier"]["runnable"].ainvoke({"messages": [HumanMessage(content="verify")]})
+        msgs = out.get("messages", [])
+        return str(msgs[-1].content) if msgs else ""
+
+    async def _pipeline(self, text: str, turn: int, *, plan_build: bool) -> None:
+        if plan_build:
+            brief = ("Build the approved plan now: every APPROVED requirement in the ledger above, as a complete, working, "
+                     "good-looking app. Start writing right away. Make sure typecheck, lint and the dev server are clean, "
+                     "then stop with a two-line summary. Don't write tests: a tester checks the app after you.")
+        else:
+            brief = (f"The user asked: {text}\n\nMake that change (only that), keep typecheck/lint/boot clean, then stop "
+                     "with a two-line summary. Don't write tests: the app is verified automatically after you.")
+        rounds, best, stale, limit, rechecks = 0, -1, 0, self.MAX_ROUNDS, 0
+        need_build = True
+        while True:
+            rounds += 1
+            if need_build:
+                await self._run_builder(brief, f"turn{turn}-build{rounds}-{self.tracer.run_id}")
+            report = await self._run_verifier()
+            v = self.latest_verdict
+            if v is not None and v.overall == "pass":
+                self.tracer.write({"type": "pipeline_done", "role": "harness", "rounds": rounds, "ok": True})
+                await self._note_to_coordinator(text, f"Built and verified: all {len(v.checks)} checks pass after {rounds} round(s).")
+                return
+            failing = [c for c in (v.checks if v else []) if c.status != "pass"]
+            layers_ok = v is not None and v.static_ok and v.boot_ok and v.hashes_ok and v.stub_scan_ok
+            passed = sum(1 for c in (v.checks if v else []) if c.status == "pass")
+            # Only requirements without a check yet: nothing for the builder to fix, the tester writes them next run.
+            if not failing and layers_ok and rechecks < 3:
+                rechecks += 1
+                need_build = False
+                self.console.print(Text.from_markup("  [dim]↻ all checks so far pass; checking the requirements that have none yet[/]"))
+                continue
+            need_build = True
+            if passed > best:
+                best, stale = passed, 0
+            else:
+                stale += 1
+            if rounds >= limit or stale >= 2:
+                names = "; ".join(f"{c.id}: {c.title[:60]}" for c in failing[:4]) or "see the results above"
+                ans = (await self.ask(f"Still not passing after {rounds} rounds ({names}). "
+                                      "k to keep trying with a stronger model · d to stop here")).strip().lower()
+                if not ans.startswith("k"):
+                    self.tracer.write({"type": "pipeline_done", "role": "harness", "rounds": rounds, "ok": False})
+                    await self._note_to_coordinator(text, f"Stopped after {rounds} rounds; still failing: {names}.")
+                    return
+                self.builder_boost.activate("the user asked to keep trying")
+                limit, stale = rounds + 3, 0
+            brief = ("Verification failed. Fix the APP so these pass (the checks are right unless the report says a check "
+                     "was judged wrong). Don't write tests, don't install test tools. Read the failing check's symptom, find "
+                     "the cause in the app code, fix it, keep typecheck/lint/boot clean, then stop with a two-line summary.\n\n"
+                     + report[:6000])
+
+    async def _note_to_coordinator(self, request: str, summary: str) -> None:
+        """Keep the chat model's memory in step with what the harness did, for later questions and edits."""
+        try:
+            await self.agent.aupdate_state(THREAD, {"messages": [HumanMessage(content=request), AIMessage(content=summary)]})
+        except Exception:
+            pass
 
     def _recover(self, why: str) -> dict:
         """The coordinator went off track (a loop, a stuck stop): the harness, not the user, puts it back on the
