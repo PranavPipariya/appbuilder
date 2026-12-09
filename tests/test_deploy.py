@@ -278,3 +278,14 @@ def test_preview_is_asked_for_by_name_and_a_production_surprise_stops(monkeypatc
     with pytest.raises(targets.DeployError, match="production deployment when preview"):
         targets.VercelTarget({})._deploy(project, "postgres://u:p@ep-x.neon.tech/db", prod=False)
     assert ["vercel", "deploy", "--yes", "--environment", "preview", "--json"] in calls
+
+
+def test_same_files_under_a_new_commit_still_count_as_verified(tmp_path):
+    """F94: after the gate saved an interrupted build as a commit, the next /deploy refused on the commit id."""
+    from appbuilder.guards import git_workspace_hash
+    p, led = _project(tmp_path)
+    r = _report(p)
+    (p.app / "src" / "done.ts").write_text("export const x = 1\n")
+    r.workspace_hash = git_workspace_hash(p.app)
+    p.commit_turn("saved")
+    assert predeploy_gate(p, r).ok

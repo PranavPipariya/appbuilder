@@ -70,7 +70,11 @@ def predeploy_gate(project: Project, report: RunReport | None) -> GateResult:
     if report is None:
         problems.append("no verification run yet: build and verify first")
     else:
-        if report.git_sha != head and not save_first:
+        from ..guards import git_workspace_hash
+        same_files = report.workspace_hash == git_workspace_hash(project.app)
+        # Same files as verified = verified, whatever the commit id (F94: saving an interrupted build made a new
+        # commit, and the next /deploy refused because the ids differed).
+        if report.git_sha != head and not save_first and not same_files:
             problems.append(f"the latest verification ran at {report.git_sha[:8]}, but HEAD is {head[:8]}: verify again")
         if not (report.static_ok and report.boot_ok and report.hashes_ok):
             problems.append("the production build, boot or check integrity failed at the last verification: fix that first")
