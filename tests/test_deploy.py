@@ -194,4 +194,16 @@ def test_gate_accepts_spec_tester_checks_on_privacy_requirements(tmp_path):
     r.checks = [CheckResult(id="UT-01", status="pass", ledger_id=i)]
     assert predeploy_gate(p, r).ok
     r.checks = [CheckResult(id="UT-01", status="pass", ledger_id=None)]
-    assert any("security" in x for x in predeploy_gate(p, r).problems)
+    g = predeploy_gate(p, r)
+    assert g.ok and any("privacy" in x for x in g.warnings)   # F80: unproven privacy is a warning, not a stop
+
+
+def test_unfinished_app_can_deploy_after_a_warning_but_a_broken_build_cannot(tmp_path):
+    """F80: like Lovable, publish an unfinished app on purpose; never a broken build."""
+    p, led = _project(tmp_path)
+    r = _report(p, ok=False)
+    r.missing_ledger_checks = ["I-02", "I-03"]
+    g = predeploy_gate(p, r)
+    assert g.ok and any("not proven" in w for w in g.warnings)
+    r.static_ok = False
+    assert not predeploy_gate(p, r).ok

@@ -41,18 +41,32 @@ Say = Callable[[str], None]
 class GateResult:
     ok: bool
     problems: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)   # the user may deploy anyway (F80)
 
 
 def predeploy_gate(project: Project, report: RunReport | None) -> GateResult:
+    """Hard stops: no verification at this commit, the production build or boot failing, a failing security
+    check, committed secrets. Unproven or failing requirements are warnings: like Lovable, you can publish
+    an unfinished app on purpose, but you're told exactly what isn't proven (F80)."""
     problems: list[str] = []
+    warnings: list[str] = []
     head = project.head()
     if report is None:
         problems.append("no verification run yet: build and verify first")
     else:
         if report.git_sha != head:
             problems.append(f"the latest verification ran at {report.git_sha[:8]}, but HEAD is {head[:8]}: verify again")
-        if not report.overall_ok:
-            problems.append("the latest verification did not pass")
+        if not (report.static_ok and report.boot_ok and report.hashes_ok):
+            problems.append("the production build, boot or check integrity failed at the last verification: fix that first")
+        elif not report.overall_ok:
+            failing = [c for c in report.checks if c.status != "pass"]
+            missing = list(report.missing_ledger_checks)
+            if failing:
+                warnings.append(f"{len(failing)} check(s) failing: " + ", ".join(f"{c.id} {c.title[:40]}" for c in failing[:4]))
+            if missing:
+                warnings.append(f"{len(missing)} requirement(s) not proven yet: " + ", ".join(missing[:8]) + (" …" if len(missing) > 8 else ""))
+            if not failing and not missing:
+                warnings.append("the latest verification did not fully pass (see /checks)")
         # Security evidence: negative checks (contract mode) or, in spec-tester mode, the checks proving the
         # plan's privacy/security requirements (the tester links them as ordinary checks) (F70).
         try:
@@ -62,7 +76,7 @@ def predeploy_gate(project: Project, report: RunReport | None) -> GateResult:
             guarded = set()
         negatives = [c for c in report.checks if c.kind == "negative" or (c.ledger_id and c.ledger_id in guarded)]
         if not negatives:
-            problems.append("security pass: no negative authorization checks exist")
+            warnings.append("no check proves the privacy rules yet (signed-out API changes are refused, though)")
         elif any(c.status != "pass" for c in negatives):
             problems.append("security pass: a negative authorization check is failing")
     tracked = project.git("ls-files").splitlines()
@@ -78,7 +92,7 @@ def predeploy_gate(project: Project, report: RunReport | None) -> GateResult:
             if pat.search(text) and "example" not in pat.pattern:
                 problems.append(f"secret scan: {f} contains something shaped like a secret ({pat.pattern[:24]}…)")
                 break
-    return GateResult(ok=not problems, problems=problems)
+    return GateResult(ok=not problems, problems=problems, warnings=warnings)
 
 
 def run_migrations(stack: Stack, database_url: str) -> str:
@@ -147,14 +161,10 @@ class DeployOutcome:
 
 
 def vercel_protected(url: str) -> bool:
-    """True when a Vercel deployment answers with its login wall (401 from Vercel's edge)."""
-    try:
-        with urllib.request.urlopen(url, timeout=20):
-            return False
-    except urllib.error.HTTPError as e:
-        return e.code == 401 and "vercel" in (e.headers.get("server", "") + e.headers.get("x-vercel-id", "") + url).lower()
-    except Exception:
-        return False
+    """True when a Vercel deployment answers with its login wall. Vercel now answers 302 to its SSO page
+    (not 401), which the old check missed and a protected preview counted as a failed one (F81)."""
+    from .targets import is_public
+    return ".vercel.app" in url and not is_public(url)
 
 
 class DeployFlow:
@@ -215,6 +225,10 @@ class DeployFlow:
         gate = await asyncio.to_thread(predeploy_gate, self.project, self.report_loader())
         if not gate.ok:
             return DeployOutcome(False, "gate", "Pre-deploy gate failed: " + "; ".join(gate.problems))
+        if gate.warnings:
+            self.say("◐ not everything is proven yet:\n" + "\n".join(f"  • {w}" for w in gate.warnings))
+            if not (await self.ask("Deploy anyway? The build and boot passed; the items above aren't proven. [y/N]")).strip().lower().startswith("y"):
+                return DeployOutcome(False, "gate", "Not deployed: finish verification first (type 'keep going'), or /deploy and answer y.")
         sha = self.project.head()
         j = self.journal
 
@@ -291,6 +305,10 @@ class DeployFlow:
         gate = await asyncio.to_thread(predeploy_gate, self.project, self.report_loader())
         if not gate.ok:
             return DeployOutcome(False, "gate", "Pre-deploy gate failed: " + "; ".join(gate.problems))
+        if gate.warnings:
+            self.say("◐ not everything is proven yet:\n" + "\n".join(f"  • {w}" for w in gate.warnings))
+            if not (await self.ask("Deploy anyway? The build and boot passed; the items above aren't proven. [y/N]")).strip().lower().startswith("y"):
+                return DeployOutcome(False, "gate", "Not deployed: finish verification first (type 'keep going'), or /deploy and answer y.")
         sha, j = self.project.head(), self.journal
         self.say("✓ pre-deploy gate: verified at HEAD, security checks green, no committed secrets; migrations already "
                  "ran clean on a fresh database during verification")
