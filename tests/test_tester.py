@@ -237,3 +237,14 @@ def test_tester_past_its_deadline_is_stopped_and_keeps_its_checks(tmp_path):
                           time_limit_s=0.4)
     assert {f["requirement_id"] for f in out.frozen} == {add}
     assert not [l for l in (p.harness / "runs").rglob("trace.jsonl") for x in l.read_text().splitlines() if "GraphRecursionError" in x]
+
+
+def test_dead_test_browser_ends_the_tester_instead_of_looping(tmp_path):
+    """F58: the runner hit its pids limit and every look returned an exec error; the tester retried 115 times."""
+    p, led, (add, *_r) = _setup(tmp_path)
+    model = ScriptedModel(script=[ai("", call("look", route="/habits")) for _ in range(300)])
+    dead = lambda *a, **k: {"__error": "script failed (exit 128): OCI runtime exec failed: procReady not received"}
+    calls = []
+    run_spec_tester(SimpleNamespace(project=p), led, [led.entries[add]], env={"APP_URL": BASE_URL}, settings=Settings(),
+                    tracer=Tracer(harness_dir=p.harness), model=model, runner=lambda *a, **k: (calls.append(1), dead())[1])
+    assert len(calls) <= 4

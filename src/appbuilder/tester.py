@@ -29,7 +29,7 @@ from typing import Literal
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import AgentMiddleware, hook_config
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain.agents.structured_output import ToolStrategy
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.tools import StructuredTool
@@ -250,30 +250,48 @@ def _outcome(runs: list[dict]) -> tuple[str, str]:
     return "pass", ""
 
 
+INFRA_DOWN = ("OCI runtime", "exit 128", "No such container", "Cannot connect to the Docker daemon")
+
+
+def infra_down(out) -> str | None:
+    """The test browser itself failed to start (not the app): say so instead of handing back an error the tester
+    retries forever."""
+    err = str(out.get("__error", "")) if isinstance(out, dict) else ""
+    if any(m in err for m in INFRA_DOWN):
+        return ("INFRASTRUCTURE: the test browser could not start (this is not the app's fault). Stop calling tools "
+                "and return your TesterReport with the checks you have.")
+    return None
+
+
+STOP_REPLIES = ("Time's up", "Look budget used up", "Check budget used up", "INFRASTRUCTURE:")
+
+
 class DeadlineStop(AgentMiddleware):
-    """Past the deadline a tester gets `grace` more model calls to hand in its report; then the harness ends it
-    and builds the report from the checks it ran (F57: two groups kept calling tools after "time's up" until
-    LangGraph's recursion limit, burning ~2 minutes)."""
+    """The harness, not the model, ends a tester that should have stopped. Past the deadline it gets `grace` more
+    model calls to hand in its report; after `refusals` tool replies telling it to stop (budget spent, browser down)
+    it is ended too. Its checks are kept and the report is built from them (F57: groups kept calling tools after
+    "time's up" until LangGraph's recursion limit; F58: 115 looks at a dead browser)."""
 
-    def __init__(self, time_up, grace: int = 2):
+    def __init__(self, time_up, grace: int = 2, refusals: int = 3):
         super().__init__()
-        self.time_up, self.grace, self.after = time_up, grace, 0
+        self.time_up, self.grace, self.refusals, self.after = time_up, grace, refusals, 0
 
-    def _check(self):
-        if not self.time_up():
+    def _check(self, state):
+        told = sum(1 for m in state.get("messages", []) if isinstance(m, ToolMessage) and str(m.content).startswith(STOP_REPLIES))
+        if self.time_up():
+            self.after += 1
+        if self.after <= self.grace and told < self.refusals:
             return None
-        self.after += 1
-        if self.after <= self.grace:
-            return None
-        return {"messages": [AIMessage(content="TIME_UP: stopped by the harness; report built from the checks run.")], "jump_to": "end"}
+        return {"messages": [AIMessage(content="STOPPED by the harness (time or budget); report built from the checks run.")],
+                "jump_to": "end"}
 
     @hook_config(can_jump_to=["end"])
     def before_model(self, state, runtime):
-        return self._check()
+        return self._check(state)
 
     @hook_config(can_jump_to=["end"])
     async def abefore_model(self, state, runtime):
-        return self._check()
+        return self._check(state)
 
 
 def fallback_results(group: list, probes: dict, tag: str) -> list[RequirementResult]:
@@ -320,16 +338,18 @@ def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, 
         with browsers:
             return runner(stack, PROBE_JS % {"body": body}, env=env, helpers=PROBE_PRELUDE + HELPERS_JS, timeout=150)
 
+    looks = itertools.count(1)   # look + explore share one budget (F58: 115 looks in 90 s)
+
     def look(route: str, signed_in: bool = True) -> str:
         """Visible elements of a page: [tag, role, type-or-href, label/text, test id]."""
         if time_up():
             return TIME_UP
+        if next(looks) > 2 * len(requirements) + 4:
+            return "Look budget used up: write your checks now with what you've learned."
         with browsers:
             out = runner(stack, LOOK_JS % {"route": json.dumps(route), "signed_in": "true" if signed_in else "false"},
                          env=env, helpers=PROBE_PRELUDE + HELPERS_JS, timeout=120)
-        return json.dumps(out)[:7000]
-
-    looks = itertools.count(1)
+        return infra_down(out) or json.dumps(out)[:7000]
 
     def explore(steps: str) -> str:
         """Run steps once and return what each watched page shows afterwards (URL, text, elements). Never frozen."""
@@ -340,7 +360,7 @@ def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, 
         with browsers:
             out = runner(stack, EXPLORE_JS % {"body": steps}, env=env, helpers=PROBE_PRELUDE + HELPERS_JS, timeout=150)
         tracer.write({"type": "tester_explore", "role": "tester", "error": str(out.get("__error", ""))[:200]})
-        return json.dumps(out)[:9000]
+        return infra_down(out) or json.dumps(out)[:9000]
 
     def test_group(group: list[Entry], tag: str) -> list[RequirementResult]:
         wanted = {e.id for e in group}

@@ -74,7 +74,7 @@ services:
       PW_WORKERS: "1"
     mem_limit: 1g
     cpus: 2
-    pids_limit: 512
+    pids_limit: 2048  # counts threads: three headless Chromiums use ~500 (F58)
     shm_size: 256m
 
   s3:

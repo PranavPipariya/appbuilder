@@ -8,6 +8,7 @@ template's auth form conventions (email-input / password-input / sign-up-submit)
 from __future__ import annotations
 
 import json
+import subprocess
 import tempfile
 import uuid
 from pathlib import Path
@@ -42,9 +43,19 @@ def run_node(stack: Stack, script: str, *, timeout: int = 180, env: dict[str, st
     try:
         _run(["docker", "cp", local, f"{runner}:/runner/{name}"], check=True, timeout=30)
         env_args = [a for k, v in (env or {}).items() for a in ("-e", f"{k}={v}")]
-        p = _run(["docker", "exec", *env_args, "-w", "/runner", runner, "node", name], check=False, timeout=timeout)
+        # The timeout runs INSIDE the runner: killing only the `docker exec` client left node + Chromium running,
+        # and leaked browsers filled the container's pids limit until nothing could start (F58).
+        inner = ["timeout", "-k", "5", str(max(10, timeout - 10)), "node", name]
+        try:
+            p = _run(["docker", "exec", *env_args, "-w", "/runner", runner, *inner], check=False, timeout=timeout)
+            code, out = p.returncode, (p.stdout or "") + (p.stderr or "")
+        except subprocess.TimeoutExpired:
+            _run(["docker", "exec", runner, "pkill", "-KILL", "-f", name], check=False, timeout=30)
+            code, out = 124, ""
+        if code == 124:
+            out += f"\n[script timed out after {max(10, timeout - 10)} s and was killed]"
         _run(["docker", "exec", runner, "rm", "-f", f"/runner/{name}"], check=False, timeout=30)
-        return p.returncode, REDACTOR.text((p.stdout or "") + (p.stderr or ""))
+        return code, REDACTOR.text(out)
     finally:
         Path(local).unlink(missing_ok=True)
 
