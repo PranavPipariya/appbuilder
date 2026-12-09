@@ -37,6 +37,8 @@ from .redact import REDACTOR
 
 READ_ONLY = {"sleep", "wait", "ps", "ls", "cat", "head", "tail", "wc", "grep", "rg", "find", "pwd", "echo", "true", "test", "stat", "file", "tree", "du", "diff", "sort", "uniq", "jq", "which"}
 LONG_LIVED = re.compile(r"\b(next\s+(dev|start)|pnpm\s+(run\s+)?(dev|start)|npm\s+(run\s+)?(dev|start)|nodemon|tail\s+-f|sleep\s+\d{3,}|watch\b)")
+TEST_TOOLING = re.compile(r"^\s*(sudo\s+)?(apt-get|apt|apk)\s|[;&|]\s*(apt-get|apt|apk)\s|\bplaywright\s+(install|test)\b|"
+                          r"\b(add|install|i)\b[^;&|]*(@playwright/test|vitest|jest|cypress|puppeteer)")  # F60
 GIT_READ = {"status", "diff", "log", "show", "ls-files", "blame", "rev-parse"}
 PNPM_INSTALL = {"install", "i", "add", "remove", "rm", "uninstall", "update", "up"}
 PNPM_SCRIPTS_BUILD = {"build", "typecheck", "lint"}
@@ -63,6 +65,10 @@ def classify(command: str) -> Verdict:
     if LONG_LIVED.search(command):
         return Verdict("deny", reason="Long-lived processes are owned by the harness. The dev server is already running; "
                                      "use services_restart('web') or services_logs('web') instead.")
+    if TEST_TOOLING.search(command):
+        return Verdict("deny", reason=("Checks are written and run by the verifier's tester in a clean test environment; "
+                                       "don't install test tools, system packages or write test suites. Fix the app code "
+                                       "that a failing check points to, then hand back."))
     if re.search(r"\$\(|`", command):
         return Verdict("approve", reason="command substitution")
     if re.search(r"(^|\s)>{1,2}\s*/(?!app/|tmp/|dev/null)", command):

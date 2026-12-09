@@ -149,3 +149,12 @@ def test_resource_locks_serialize_same_path_and_exclusive_builds():
     asyncio.run(agent.ainvoke({"messages": [{"role": "user", "content": "go"}]}))
     assert peak == {"a": 1, "container": 1}
     assert time.perf_counter() - t0 < 1.6  # the two edits and the two commands still overlap each other
+
+
+def test_builder_cannot_install_test_tooling():
+    """F60: told a requirement had no check, the builder apt-installed Chromium libs and wrote its own Playwright suite."""
+    for c in ("apt-get install -y libnss3", "cd /app && apt-get update", "npx playwright install chromium",
+              "npx playwright test", "pnpm add -D @playwright/test"):
+        assert classify(c).decision == "deny", c
+    assert classify("grep -rn playwright src").decision == "allow"
+    assert classify("pnpm add zod").decision == "allow"

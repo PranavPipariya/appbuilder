@@ -198,7 +198,9 @@ class RunReport(BaseModel):
                 if c.status != "pass":
                     lines.append(f"  ✗ {c.symptom}")
         if self.missing_ledger_checks:
-            lines.append(f"missing_ledger_checks: {', '.join(self.missing_ledger_checks)}")
+            lines.append(f"missing_ledger_checks: {', '.join(self.missing_ledger_checks)} — no check yet. The verifier's "
+                         "tester writes these on the next verification; nobody else writes tests (F60). Call `verifier` "
+                         "again; only call `builder` for app code that a check or layer above shows is broken.")
         lines.append(f"stub_scan_ok: {self.stub_scan_ok} ({len(self.stub_findings)} findings)")
         for sf in self.stub_findings[:10]:
             lines.append(f"  stub: {sf}")
