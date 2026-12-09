@@ -41,9 +41,11 @@ class Interpretation(BaseModel):
 
 
 class EditPlan(BaseModel):
-    kind: Literal["edit", "correction", "new_feature", "question"] = Field(
+    kind: Literal["edit", "correction", "new_feature", "question", "operations"] = Field(
         description="edit = change to something already built; correction = the user says built behavior is wrong and states the right one; "
-                    "new_feature = something not in the ledger at all; question = no change requested")
+                    "new_feature = something not in the ledger at all; question = no change requested; "
+                    "operations = about deploying, hosting, the database/server setup, keys, domains or this tool itself, "
+                    "not about the app's code (e.g. 'deploy it', 'use the database for this one', 'why is it slow')")
     echo: str = Field(description="One line restating exactly what will change and what won't, e.g. 'Primary button on /dashboard → blue; header unchanged'")
     ledger_ids: list[str] = Field(default_factory=list, description="Ledger entries this touches")
     allowed_paths: list[str] = Field(default_factory=list, description="Repo-relative globs under app/ the builder may change, e.g. 'src/app/dashboard/**'")
@@ -58,7 +60,8 @@ pages. Then produce an EditPlan: the kind of request, a one-line echo of exactly
 and what won't, the ledger entries it touches, and the smallest set of file globs (relative to the
 app folder, e.g. 'src/app/dashboard/**', 'src/components/Button.tsx') the builder needs to change.
 Mark it ambiguous ONLY if two plausible readings would produce different diffs, and give them.
-A request for something not covered by the ledger is a new_feature."""
+A request for something not covered by the ledger is a new_feature. Requests about deploying, hosting,
+databases, keys or the builder itself are operations, never edits: no app code changes for them."""
 
 
 async def resolve_edit(request: str, project: Project, ledger: Ledger, *, settings: Settings, tracer: Tracer,

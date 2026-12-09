@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from collections import deque
 from typing import Any
@@ -47,11 +48,13 @@ from .checks import retire_checks, VerificationRunner
 from .verifier import (
     DoneGate,
     Verdict,
+    load_latest_run_report,
     load_latest_verdict,
     render_results_table,
     update_verdict_commit_sha,
 )
 from .workspace import Project
+from .models import role_stack
 from .ui_live import LiveState, Story, finish_card, plan_line, plan_status, render_panel, to_ansi, welcome_card
 
 from .ui_live import ACCENT, block  # noqa: E402  (opencode palette)
@@ -360,6 +363,40 @@ class Session:
             self.phase, self.activity = "build", "idle"
             self.tracer.phase = "build"
 
+    async def _answer(self, question: str) -> None:
+        """Answer a question or an operations request from the session's facts; changes nothing."""
+        from langchain.agents import create_agent
+        from .deploy.targets import HOME as DEPLOY_HOME
+        self.activity = "answering"
+        v = self.latest_verdict
+        owner = (DEPLOY_HOME / "deploy-db-owner")
+        env_names = []
+        if (DEPLOY_HOME / "deploy.env").is_file():
+            env_names = [l.split("=", 1)[0] for l in (DEPLOY_HOME / "deploy.env").read_text().splitlines() if "=" in l and not l.startswith("#")]
+        facts = {
+            "project": self.project.slug, "preview": f"http://localhost:{self.project.meta['port']}",
+            "plan": self.ledger.summary(),
+            "last_verification": (f"{v.overall}, {sum(c.status == 'pass' for c in v.checks)}/{len(v.checks)} checks pass" if v else "none yet"),
+            "deploy_target": (self.project.meta.get("deploy") or {}).get("target"),
+            "deploy_settings_present": env_names,
+            "database_claimed_by": owner.read_text().strip() if owner.is_file() else None,
+            "commands": [c for c, _ in HELP],
+        }
+        prompt = ("You answer the user of a terminal app builder in two to five plain sentences, from the facts given. "
+                  "You change nothing. If they want something done, say exactly which command or setting does it "
+                  "(e.g. /deploy, a line in ~/.appbuilder/deploy.env). Never invent facts.")
+        try:
+            m, mw = role_stack("orchestrator", self.settings, self.tracer, trace_role="orchestrator")
+            agent = create_agent(model=m, tools=[], middleware=mw, system_prompt=prompt)
+            out = await agent.ainvoke({"messages": [HumanMessage(content=json.dumps({"facts": facts, "user": question}))]})
+            text = str(out["messages"][-1].content)
+        except Exception as e:
+            text = self.tracer.provider_block() or f"(couldn't answer: {type(e).__name__})"
+        self.console.print()
+        self.console.print(Text("◆ ", style=f"bold {ACCENT}"), end="")
+        self.console.print(Markdown(REDACTOR.text(text)))
+        self.activity = "idle"
+
     # ---- exploration and the advisory judge
     async def post_verify(self, *, explore_probes: int = 3, judge: bool = True) -> None:
         """After a verified build: a bounded exploring pass and the advisory screenshot judge."""
@@ -497,7 +534,8 @@ class Session:
         plan = await resolve_edit(text, self.project, self.ledger, settings=self.settings, tracer=self.tracer)
         if plan.kind == "new_feature":
             return text, True
-        if plan.kind == "question":
+        if plan.kind in ("question", "operations"):
+            self._route = plan.kind
             return text, False
         allowed = plan.allowed_paths
         if plan.ambiguous and len(plan.interpretations) >= 2:
@@ -544,6 +582,16 @@ class Session:
             if to_plan:
                 self.console.print(Text.from_markup(f"[dim]That's a new feature, so it goes through Plan mode first.[/]"))
                 await self.plan_turn(request)
+                return
+            route, self._route = getattr(self, "_route", None), None
+            if route is not None:
+                # Questions and deploy/hosting requests never start a build (F78: "deploy it" and "use the
+                # database for this one" ran full build-and-verify loops).
+                if route == "operations" and re.search(r"(?i)\b(deploy|ship|publish|go live|production|vercel)\b", request) \
+                        and not re.search(r"(?i)\b(why|how|what|when)\b", request):
+                    await self.deploy_turn()
+                else:
+                    await self._answer(request)
                 return
         turn = max(int(self.project.meta.get("turn", 0)), self.ledger.turn) + 1
         self.ledger.start_turn(turn)
@@ -711,6 +759,17 @@ class Session:
                     brief += ("\n\nThese checks failed at the last verification; fix their causes in the app too:\n- "
                               + "\n- ".join(fails))
         rounds, best, stale, limit, rechecks = 0, -1, 0, self.MAX_ROUNDS, 0
+        last_checks = -1
+        self.tracer.last_model_error = ""
+
+        def refused() -> bool:
+            """The provider refused (budget, credits, key): stop now, say why (F74: the loop kept running
+            empty build and verify rounds for 15 minutes on an account with no credit)."""
+            msg = self.tracer.provider_block()
+            if msg:
+                self.tracer.write({"type": "pipeline_done", "role": "harness", "rounds": rounds, "ok": False, "reason": "provider"})
+                self.console.print(Text.from_markup(f"[#e06c75]✗ {E(msg)}[/]"))
+            return bool(msg)
         lv0 = self.latest_verdict
         prev_failing = {c.id for c in lv0.checks if c.status != "pass"} if (lv0 is not None and not plan_build) else set()
         need_build = True
@@ -720,6 +779,8 @@ class Session:
                 thread = f"turn{turn}-build{rounds}-{self.tracer.run_id}"
                 before = await asyncio.to_thread(git_workspace_hash, self.project.app)
                 await self._run_builder(brief, thread)
+                if refused():
+                    return
                 if rounds > 1:
                     if await asyncio.to_thread(git_workspace_hash, self.project.app) == before:
                         # It stopped mid-thought without changing anything (F66): one push, same conversation.
@@ -727,6 +788,8 @@ class Session:
                         await self._run_builder("You stopped without changing any file, so the failures above still "
                                                 "fail. Make the fix now: edit the app code, then stop.", thread)
             report = await self._run_verifier()
+            if refused():
+                return
             v = self.latest_verdict
             if v is not None and v.overall == "pass":
                 self.tracer.write({"type": "pipeline_done", "role": "harness", "rounds": rounds, "ok": True})
@@ -751,7 +814,6 @@ class Session:
             # not another round (F69: the loop re-verified a multi-day streak rule forever).
             if not failing and layers_ok:
                 from .checks import _load_untestable, accept_unchecked
-                from .verifier import load_latest_run_report
                 rr = load_latest_run_report(self.project.harness)
                 gaps = list(rr.missing_ledger_checks) if rr else []
                 unreachable = _load_untestable(self.project.harness)
@@ -772,6 +834,22 @@ class Session:
                     need_build = False
                     continue
             # Only requirements without a check yet: nothing for the builder to fix, the tester writes them next run.
+            if not failing and layers_ok:
+                n_checks = len(v.checks) if v else 0
+                if rechecks and n_checks <= last_checks:
+                    # A re-verification wrote no new checks: looping again won't either, and the builder has
+                    # nothing to fix (F77). Say which requirements are still unproven and let the user decide.
+                    rr2 = load_latest_run_report(self.project.harness)
+                    gaps2 = list(rr2.missing_ledger_checks) if rr2 else []
+                    names = ", ".join(f"{g} {self.ledger.entries[g].title}" for g in gaps2[:6] if g in self.ledger.entries)
+                    ans = (await self.ask(
+                        f"Everything checked so far passes, but the tester couldn't write checks for {len(gaps2)} "
+                        f"requirement(s) ({names}{' …' if len(gaps2) > 6 else ''}). k to keep trying · d to stop here")).strip().lower()
+                    if not ans.startswith("k"):
+                        self.tracer.write({"type": "pipeline_done", "role": "harness", "rounds": rounds, "ok": False, "reason": "unchecked"})
+                        return
+                    rechecks = 0
+                last_checks = n_checks
             if not failing and layers_ok and rechecks < 3:
                 rechecks += 1
                 need_build = False

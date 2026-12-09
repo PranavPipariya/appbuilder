@@ -140,8 +140,10 @@ Tools:
 - `explore(steps)`: run some steps ONCE and see the result. It returns each watched page's URL, visible text and
   elements (role, name, test id, disabled). `steps` is JavaScript like a check body; `page` is watched as "main",
   and `watch("guest", p2)` adds another page, e.g. a second user. Use it to learn how the app behaves after
-  actions (after creating something, after a second user joins) BEFORE writing the check. It is free: it is
-  never counted, never frozen, and never shown to anyone. Never use `try_check` to dump or debug a page.
+  actions (after creating something, after a second user joins) BEFORE writing the check. It is never frozen
+  or shown to anyone, but looks and explores share a small budget (about one per requirement), so explore a
+  flow once and reuse what you learned for every requirement that flow covers. Never use `try_check` to dump
+  or debug a page.
 - `try_check(requirement_id, expectation, body, negative, variant_body)`: runs your check TWICE against a clean
   copy of the app (fresh database, production build) and tells you if it passed twice, failed twice or was
   flaky. `body` is JavaScript inside an async function with `page`, `context`, `browser`, `base` (the app URL),
@@ -154,8 +156,10 @@ Tools:
   or emoji in a name, a long value, a second record.
 
 Rules:
-0. Learn first, check once: `look`/`explore` until you know the words and states on the page, then write the
-   check. A `try_check` is a real check, not a debugging step.
+0. Learn just enough, then check. Write each requirement's `try_check` as soon as you know the words and states
+   it needs; don't explore everything first. A requirement without a check counts for nothing, and your time
+   is limited (F76: a tester explored 76 times and checked 1 of 23 requirements). A `try_check` is a real
+   check, not a debugging step.
 1. Write each check from the requirement first, then run it. `expectation` says in one plain sentence what a
    user should see, e.g. "after adding a book and reloading, the book is still listed under Want to read".
 2. Find things like a person does: roles, labels, visible text. Use `look` first to learn the words on the
@@ -330,6 +334,8 @@ def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, 
     probes_lock = threading.Lock()
     rejected: dict[str, str] = {}     # requirement → why its failing check was judged the check's fault
     import time as _time
+    if len(requirements) > 16:      # big plans get a little longer; groups run in parallel (F76)
+        time_limit_s = max(time_limit_s, 300)
     deadline = _time.monotonic() + time_limit_s   # a user once watched the tester think for 10+ minutes
     time_up = lambda: _time.monotonic() > deadline
     TIME_UP = "Time's up: return your TesterReport now with the checks you have (unfinished requirements are retried next run)."
@@ -340,12 +346,13 @@ def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, 
             return runner(stack, PROBE_JS % {"body": body}, env=env, helpers=PROBE_PRELUDE + HELPERS_JS, timeout=150)
 
     looks = itertools.count(1)   # look + explore share one budget (F58: 115 looks in 90 s)
+    look_cap = len(requirements) + 3 * max(1, min(max_groups, -(-len(requirements) // group_size)))  # F76
 
     def look(route: str, signed_in: bool = True) -> str:
         """Visible elements of a page: [tag, role, type-or-href, label/text, test id]."""
         if time_up():
             return TIME_UP
-        if next(looks) > 2 * len(requirements) + 4:
+        if next(looks) > look_cap:
             return "Look budget used up: write your checks now with what you've learned."
         with browsers:
             out = runner(stack, LOOK_JS % {"route": json.dumps(route), "signed_in": "true" if signed_in else "false"},
@@ -356,7 +363,7 @@ def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, 
         """Run steps once and return what each watched page shows afterwards (URL, text, elements). Never frozen."""
         if time_up():
             return TIME_UP
-        if next(looks) > 2 * len(requirements) + 4:
+        if next(looks) > look_cap:
             return "Look budget used up: write your checks now with what you've learned."
         with browsers:
             out = runner(stack, EXPLORE_JS % {"body": steps}, env=env, helpers=PROBE_PRELUDE + HELPERS_JS, timeout=150)

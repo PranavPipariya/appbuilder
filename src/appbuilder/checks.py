@@ -1297,6 +1297,13 @@ class VerificationRunner:
         from .testenv import TestEnv
         self._env = TestEnv(self.stack)
         res = self._env.up(verify_dir / "test-env.log", f"{ev_virtual}/test-env.log")
+        log = verify_dir / "test-env.log"
+        if not res.ok and log.is_file() and re.search(r": not found|exit code 127|ERR_PNPM", log.read_text()):
+            # The environment itself flaked (a tool missing from the shared node_modules mid-run), not the app:
+            # one clean retry before blaming the build (F75).
+            self._env.down()
+            self._env = TestEnv(self.stack)
+            res = self._env.up(log, f"{ev_virtual}/test-env.log")
         if res.ok:
             self._runner_env = self._env.runner_env()
         return LayerResult(ok=res.ok, summary=res.summary, log_path=res.log_path)

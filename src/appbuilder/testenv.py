@@ -78,7 +78,7 @@ class TestEnv:
         db_log = self._create_db()
         argv = ["docker", "run", "-d", "--name", self.container, "--network", networks[0], "--network-alias", ALIAS,
                 "--memory", "1200m", "--cpus", "4", "--pids-limit", "512",
-                "-v", f"{self.snapshot_dir.resolve()}:/app", "-v", f"{nm['Name']}:/app/node_modules", "-v", "/app/.next",
+                "-v", f"{self.snapshot_dir.resolve()}:/app", "-v", f"{nm['Name']}:/app/node_modules:ro", "-v", "/app/.next",
                 "-w", "/app"]
         for k, v in self._env(web).items():
             argv += ["-e", f"{k}={v}"]
