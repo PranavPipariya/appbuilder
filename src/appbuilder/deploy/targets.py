@@ -103,6 +103,9 @@ class Neon:
         b = self.find_branch(project_id, name)
         if b is None:
             made = self.create_branch(project_id, name)
+            # A new branch is a copy of its parent, so it carries the parent's tables (another app's users,
+            # its migration journal). Give this app an empty database before its first migration (F79).
+            _empty_database(made["uri"])
             return {"project_id": project_id, "branch_id": made["branch_id"], "uri": made["uri"]}
         d = self._req("GET", f"/projects/{project_id}/connection_uri?branch_id={b['id']}&database_name=neondb&role_name=neondb_owner")
         return {"project_id": project_id, "branch_id": b["id"], "uri": d["uri"]}
@@ -110,6 +113,21 @@ class Neon:
     def find_branch(self, project_id: str, name: str) -> dict | None:
         d = self._req("GET", f"/projects/{project_id}/branches")
         return next((b for b in d.get("branches", []) if b.get("name") == name), None)
+
+
+def _empty_database(uri: str, tries: int = 6) -> None:
+    """Drop everything in a freshly created branch (only ever called on a branch made seconds ago)."""
+    sql = "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public; DROP SCHEMA IF EXISTS drizzle CASCADE;"
+    last = ""
+    for _ in range(tries):   # a new branch's endpoint can take a few seconds to accept connections
+        p = subprocess.run(["docker", "run", "--rm", "-e", "PGURL", "postgres:18-alpine", "sh", "-c",
+                            f'psql "$PGURL" -v ON_ERROR_STOP=1 -c "{sql}"'],
+                           capture_output=True, text=True, env={**clean_env(), "PGURL": uri}, timeout=120)
+        if p.returncode == 0:
+            return
+        last = (p.stderr or p.stdout)[-300:]
+        time.sleep(5)
+    raise DeployError(f"couldn't prepare the new database branch: {last}")
 
 
 def _pooled(uri: str) -> str:
