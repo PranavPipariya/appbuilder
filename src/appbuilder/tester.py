@@ -272,7 +272,9 @@ def infra_down(out) -> str | None:
     return None
 
 
-STOP_REPLIES = ("Time's up", "Look budget used up", "Check budget used up", "INFRASTRUCTURE:")
+# A spent look budget isn't a reason to stop: ForceChecks makes the next call a check. Counting it here ended a
+# tester that had asked for five looks at once, before it could be forced to check anything (F107).
+STOP_REPLIES = ("Time's up", "Check budget used up", "INFRASTRUCTURE:")
 
 
 class DeadlineStop(AgentMiddleware):

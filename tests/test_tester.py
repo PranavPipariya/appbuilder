@@ -319,3 +319,14 @@ def test_tester_is_forced_to_write_checks_once_looking_is_spent():
     assert [t.name for t in forced.tools] == ["try_check"] and forced.tool_choice == "any"
     attempted.update({"I-01", "I-02"})
     assert f._apply(Req(messages=told, tools=tools, tool_choice=None)).tools == tools   # all tried: may report
+
+
+def test_parallel_look_refusals_do_not_end_the_tester_before_it_checks(tmp_path):
+    """F107: five looks in one call all hit the spent budget and the tester was ended before writing a check."""
+    p, led, (add, *_r) = _setup(tmp_path)
+    looks = ai("", *[call("look", route="/") for _ in range(12)])
+    model = ScriptedModel(script=[looks, ai("", call("try_check", requirement_id=add, expectation="the book is listed after reload", body="// ok")),
+                                  ai("done")])
+    out = run_spec_tester(SimpleNamespace(project=p), led, [led.entries[add]], env={"APP_URL": BASE_URL},
+                          settings=Settings(), tracer=Tracer(harness_dir=p.harness), model=model, runner=_fake_runner([]))
+    assert [f["requirement_id"] for f in out.frozen] == [add]
