@@ -131,6 +131,9 @@ class DeployTarget(Protocol):
     def attach_domain(self, env: Env, domain: str) -> list[str]: ...
 
 
+VERCEL_MIN = (47, 2, 2)
+
+
 class VercelTarget:
     """Vercel: native Next.js, preview URLs; the preview is the authoritative verification env."""
 
@@ -143,7 +146,14 @@ class VercelTarget:
     def preflight(self) -> Preflight:
         # A VERCEL_TOKEN in deploy.env wins; otherwise the user's own `vercel login` session works too.
         try:
-            who = _cli(["vercel", "whoami"], env=self.env, timeout=60).strip().splitlines()[-1]
+            ver = _cli(["vercel", "--version"], env=self.env, timeout=60).strip().splitlines()[-1]
+            m = re.search(r"(\d+)\.(\d+)\.(\d+)", ver)
+            if m and tuple(map(int, m.groups())) < VERCEL_MIN:
+                # Vercel's API refuses old CLIs halfway through the upload (F71: 46.0.0 vs 47.2.2 required).
+                return Preflight(ok=False, problems=[f"Vercel CLI {m.group(0)} is too old for Vercel's API; update it with "
+                                                     "`npm i -g vercel@latest`, then /deploy again"])
+            lines = [l.strip() for l in _cli(["vercel", "whoami"], env=self.env, timeout=60).splitlines() if l.strip()]
+            who = next((l for l in reversed(lines) if not l.startswith(("Vercel CLI", ">"))), lines[-1] if lines else "")
             return Preflight(ok=True, account=who)
         except (DeployError, FileNotFoundError) as e:
             hint = "" if self.token else " (no VERCEL_TOKEN in ~/.appbuilder/deploy.env and no `vercel login` session)"
