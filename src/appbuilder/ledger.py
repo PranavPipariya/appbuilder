@@ -59,6 +59,19 @@ class Entry(BaseModel):
         return self.acceptance + self.negative
 
 
+def core_ids(ledger: "Ledger") -> list[str]:
+    """The requirements worth proving with a check: what the user actually asked for, plus privacy. Defaults
+    and assumptions (empty states, validation copy, layout) and the design direction are details: built, shown
+    in the plan, never separately proven. A 3-sentence idea became 22 requirements, each needing a frozen
+    browser check, and verification took longer than building (F95)."""
+    live = [e for e in ledger.entries.values() if e.status in ("approved", "done")]
+    core = [e.id for e in live if e.source == "stated" and e.category not in ("design", "assumption", "operational")]
+    privacy = [e for e in live if e.category == "privacy"]
+    if privacy and not any(e.id in core for e in privacy):
+        core.append(privacy[0].id)            # one privacy proof even when the user didn't say it
+    return sorted(core, key=lambda i: int(i.split("-")[1]) if i.split("-")[-1].isdigit() else 0)
+
+
 class LedgerError(ValueError):
     pass
 

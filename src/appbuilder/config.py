@@ -83,9 +83,12 @@ class Settings(BaseModel):
     # Never automatic (F90): two verifications failed because of the harness's own sign-up helper, the builder
     # switched itself to Opus and spent $2.58 "fixing" a working app. Opus only when the user answers `k`.
     boost_after_failed_verifications: int = 999
+    # "slices": build as you go, each slice checked on the dev server, light final pass (F95).
+    # "classic": build everything, then the full verification loop (the pre-redesign behaviour).
+    build_mode: Literal["slices", "classic"] = "slices"
     test_env: bool = True
     llm_verifier: bool = False  # True: the verdict comes from an LLM reading the report (old path); default: from the report  # verify a production build on a fresh database, not the dev server
-    explore_after_build: bool = True  # light exploring pass + advisory judge after a verified plan build
+    explore_after_build: bool = False  # off by default since F95 (time and cost); /explore runs it. Was: light exploring pass + advisory judge after a verified plan build
     # Phase 11 ablations: turn a component off once to measure what it contributes (brief §9).
     # behavior_test, same_family_judge, ledger_injection, hidden_variants, explorer, decision_report, same_family_verifier
     ablate: list[str] = Field(default_factory=list)
@@ -98,9 +101,14 @@ class Settings(BaseModel):
     @classmethod
     def load(cls) -> "Settings":
         path = HOME / "settings.json"
-        if path.exists():
-            return cls.model_validate_json(path.read_text())
-        return cls()
+        s = cls.model_validate_json(path.read_text()) if path.exists() else cls()
+        if os.environ.get("APPBUILDER_CHEAP"):
+            # Plumbing runs (`appbuilder smoke`): every role on the cheapest model. Tests the wiring (containers,
+            # loop, deploy commands), not build quality: a run costs cents (F96).
+            flash = ModelSettings(model="deepseek/deepseek-v4-flash", fallback="deepseek/deepseek-v4.1-flash", max_tokens=16000)
+            s.models = {r: flash for r in _default_models()}
+            s.builder_boost_model, s.budget_cap_usd, s.explore_after_build = None, 1.0, False
+        return s
 
     def save(self) -> None:
         HOME.mkdir(parents=True, exist_ok=True)

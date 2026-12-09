@@ -329,7 +329,7 @@ async def build_orchestrator(
         orch_mw.append(escalation)
     orch_mw.extend(mw)
     if parts is not None:   # the harness-run loop calls these directly (F62)
-        parts.update(builder=builder_bundle.spec, verifier=verifier_bundle.verify_spec)
+        parts.update(builder=builder_bundle.spec, verifier=verifier_bundle.verify_spec, v_runner=verifier_bundle.runner)
     return create_deep_agent(
         model=model,
         tools=tools,

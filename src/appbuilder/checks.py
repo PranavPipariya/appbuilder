@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 
 from .config import clean_env, write_json
 from .guards import git_workspace_hash
-from .ledger import Ledger
+from .ledger import core_ids, Ledger
 from .redact import REDACTOR
 from .sandbox import shape
 from .stack import Stack, _run
@@ -1313,8 +1313,9 @@ class VerificationRunner:
         untestable for their current wording."""
         spec_ids = set(extract_all_spec_check_ids(self.project.harness / "acceptance"))
         skip = _load_untestable(self.project.harness)
+        core = set(core_ids(self.ledger))     # details are built, not proven (F95)
         return [e for e in self.ledger.by_status("approved", "done")
-                if not any(c in spec_ids for c in e.checks) and skip.get(e.id) != _statement_key(e)]
+                if e.id in core and not any(c in spec_ids for c in e.checks) and skip.get(e.id) != _statement_key(e)]
 
     def _run_tester(self, run_id: str) -> bool:
         """Returns True when the tester ran (and may have frozen checks)."""
@@ -1437,6 +1438,8 @@ class VerificationRunner:
         for entry in self.ledger.by_status("approved", "done"):
             if not any(cid in passed_ids for cid in entry.checks):
                 missing_cov.add(entry.id)
+        core = set(core_ids(self.ledger))
+        missing_cov = {eid for eid in missing_cov if eid in core}      # only core requirements need a proof (F95)
         accepted = load_accepted(self.project.harness)
         missing_cov = {eid for eid in missing_cov
                        if not (eid in accepted and eid in self.ledger.entries
@@ -1477,6 +1480,20 @@ class VerificationRunner:
         self._last_failed = [c.id for c in checks if c.status != "pass"]
         self._last_ws, self._last_checks = ws_hash, list(checks)
         return report
+
+    def run_checks_dev(self, check_ids: list[str], out_dir: Path) -> list[CheckResult]:
+        """Run the named frozen checks once against the dev server (seconds, not a clean rebuild). Used after
+        each slice is built and after a slice fix (F95)."""
+        if not check_ids:
+            return []
+        out_dir.mkdir(parents=True, exist_ok=True)
+        saved, self._runner_env = self._runner_env, {}
+        try:
+            ids = "|".join(re.escape(c) for c in check_ids)
+            checks, _ = self._run_playwright_suite(out_dir, str(out_dir), grep=rf"\[({ids})\]")
+        finally:
+            self._runner_env = saved
+        return checks
 
     def _quick_recheck(self, run_id: str, t0: float, verify_dir: Path, ev_virtual: str, ws: str) -> RunReport | None:
         self.progress("quick", "run", f"rechecking the {len(self._last_failed)} that failed")

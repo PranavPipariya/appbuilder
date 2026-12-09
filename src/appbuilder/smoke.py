@@ -1,0 +1,89 @@
+"""`appbuilder smoke`: the whole loop end to end on a tiny app, every model on the cheapest one (F96).
+
+It drives the real terminal UI the way a user would (Enter for recommended answers, `approve`, `y` to
+deploy prompts), against the real Docker stack, and reports time, cost and where it ended. It tests the
+wiring (planning → slices → checks → final pass → deploy), not build quality: expect a few cents and a few
+minutes. Use it after harness changes, before spending on a real run.
+
+    uv run appbuilder smoke             # build + verify
+    uv run appbuilder smoke --deploy    # ... then /deploy through Neon + Vercel
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+from .config import PROJECTS_ROOT
+
+IDEA = "a private notes list: I sign up, add notes with a title, see them newest first, and delete them. Only I can see my notes."
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\r")
+
+
+def run(deploy: bool = False, timeout_min: int = 30) -> int:
+    try:
+        import pexpect
+    except ImportError:
+        print("appbuilder smoke needs the dev dependencies: uv sync --group dev")
+        return 2
+    name = f"smoke-{time.strftime('%m%d-%H%M%S')}"
+    log_path = PROJECTS_ROOT / f"{name}.smoke.log"
+    PROJECTS_ROOT.mkdir(parents=True, exist_ok=True)
+    log = open(log_path, "w")
+    env = {**os.environ, "APPBUILDER_CHEAP": "1", "TERM": "xterm-256color"}
+    t0 = time.time()
+    c = pexpect.spawn(sys.executable, ["-m", "appbuilder.cli", "new", name], encoding="utf-8",
+                      timeout=timeout_min * 60, dimensions=(50, 180), env=env)
+    c.logfile_read = log
+    pats = [r"What do you want to build", r"Enter for the recommended", r"approve, or change something",
+            r"How do you want to work", r"\[y/N\]", r"k to keep trying|a to accept it as built",
+            r"Your app is ready|Not done yet|type 'keep going'", r"Live at https?://\S+|deploy · \w+",
+            r"Type a new cap in dollars"]
+    result, deployed, link = "timeout", False, ""
+    deadline = time.time() + timeout_min * 60
+    while time.time() < deadline:
+        try:
+            i = c.expect(pats, timeout=max(10, deadline - time.time()))
+        except (pexpect.TIMEOUT, pexpect.EOF) as e:
+            result = type(e).__name__.lower()
+            break
+        if i == 0:
+            time.sleep(1); c.sendline(IDEA)
+        elif i == 1:
+            c.sendline("")
+        elif i == 2:
+            c.sendline("approve")
+        elif i == 3:
+            c.sendline("1")
+        elif i == 4:
+            c.sendline("y")
+        elif i == 5:
+            c.sendline("d" if "keep trying" in (c.after or "") else "a")
+        elif i == 6:
+            result = "ready" if "ready" in (c.after or "") else "open items"
+            if deploy and not deployed:
+                deployed = True
+                time.sleep(2); c.sendline("/deploy")
+                continue
+            break
+        elif i == 7:
+            m = re.search(r"https?://\S+", c.after or "")
+            link = m.group(0) if m else (c.after or "")
+            break
+        elif i == 8:
+            c.sendline("")
+            result = "budget cap"
+            break
+    elapsed = time.time() - t0
+    c.sendline("/quit"); time.sleep(2); c.close(force=True); log.close()
+    cost = 0.0
+    cost_file = PROJECTS_ROOT / name / ".harness" / "cost.jsonl"
+    if cost_file.exists():
+        cost = sum(json.loads(l).get("usd") or 0 for l in cost_file.read_text().splitlines() if l.strip())
+    print(f"smoke {name}: {result} in {elapsed / 60:.1f} min · ${cost:.3f}" + (f" · {link}" if link else ""))
+    print(f"full screen log: {log_path}")
+    return 0 if result in ("ready", "open items") else 1

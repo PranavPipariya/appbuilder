@@ -29,7 +29,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from .config import Profile, Settings
+from .config import Profile, Settings, write_json
 from .intent import check_consistency, apply_plan, draft_intent, run_plan
 from .ledger import Ledger
 from .orchestrator import SteeringQueue, build_orchestrator
@@ -706,8 +706,10 @@ class Session:
             from deepagents.middleware.patch_tool_calls import PatchToolCallsMiddleware
             from langchain.agents import create_agent
             spec = self.parts["builder"]
+            from langchain.agents.middleware import ClearToolUsesEdit, ContextEditingMiddleware
+            trim = ContextEditingMiddleware(edits=[ClearToolUsesEdit(trigger=60000, keep=6)])   # one memory, kept lean (F95)
             self._builder_graph = create_agent(spec["model"], system_prompt=spec["system_prompt"], tools=spec["tools"],
-                                               middleware=[*spec["middleware"], PatchToolCallsMiddleware()],
+                                               middleware=[*spec["middleware"], trim, PatchToolCallsMiddleware()],
                                                name="builder", checkpointer=self.checkpointer)
         return self._builder_graph
 
@@ -744,6 +746,156 @@ class Session:
         return str(msgs[-1].content) if msgs else ""
 
     async def _pipeline(self, text: str, turn: int, *, plan_build: bool) -> None:
+        if self.settings.build_mode == "classic":
+            return await self._pipeline_classic(text, turn, plan_build=plan_build)
+        from types import SimpleNamespace
+        from .ledger import core_ids
+        from .loop import CheckRun, Final, make_slices, run_loop
+        from .tester import recheck_stuck_checks, run_spec_tester
+        from .checks import _load_untestable, _statement_key, extract_all_spec_check_ids
+        session, v_runner = self, self.parts.get("v_runner")
+        self.tracer.last_model_error = ""
+        shown = {"refused": False}
+
+        def to_run(results) -> CheckRun:
+            return CheckRun(passed=[c.id for c in results if c.status == "pass"],
+                            failed=[(c.id, c.ledger_id or "", c.symptom or "failed") for c in results if c.status != "pass"])
+
+        class Deps:
+            async def build(self, brief, thread):
+                await session._run_builder(brief, thread)
+
+            def refused(self):
+                msg = session.tracer.provider_block()
+                if msg and not shown["refused"]:
+                    shown["refused"] = True
+                    session.console.print(Text.from_markup(f"[#e06c75]✗ {E(msg)}[/]"))
+                return bool(msg)
+
+            async def check_slice(self, ids):
+                session.live.who, session.live.activity = "Tester", "is trying this slice like a user would"
+                session.tracer.write({"type": "pipeline_step", "role": "harness", "step": "slice_check", "ids": ids})
+                spec_ids = set(extract_all_spec_check_ids(session.project.harness / "acceptance"))
+                entries = [session.ledger.entries[i] for i in ids if i in session.ledger.entries]
+                need = [e for e in entries if not any(c in spec_ids for c in e.checks)]
+                have = [c for e in entries for c in e.checks if c in spec_ids]
+                run = CheckRun()
+                if need:
+                    outcome = await asyncio.to_thread(run_spec_tester, session.stack, session.ledger, need, env={},
+                                                      settings=session.settings, tracer=session.tracer, quick=True,
+                                                      time_limit_s=150, max_groups=2)
+                    errors = {p.requirement_id: p.error for p in outcome.probes if p.outcome == "fail"}
+                    for f in outcome.frozen:
+                        if f["outcome"] == "pass":
+                            run.passed.append(f["check_id"])
+                        else:
+                            run.failed.append((f["check_id"], f["requirement_id"], errors.get(f["requirement_id"], f["expectation"])))
+                    if outcome.untestable:
+                        skip = _load_untestable(session.project.harness)
+                        for eid, why in outcome.untestable.items():
+                            if eid in session.ledger.entries:
+                                skip[eid] = _statement_key(session.ledger.entries[eid])
+                                session.ledger.flag_conflict(eid, f"The tester can't check this from the running app: {why}", by="tester")
+                        write_json(session.project.harness / "acceptance" / "untestable.json", skip)
+                    covered = {f["requirement_id"] for f in outcome.frozen}
+                    run.unchecked = [e.id for e in need if e.id not in covered]
+                if have and v_runner is not None:
+                    more = to_run(await asyncio.to_thread(v_runner.run_checks_dev, have,
+                                                          session.project.harness / "runs" / session.tracer.run_id / "slices"))
+                    run.passed += more.passed
+                    run.failed += more.failed
+                return run
+
+            async def rerun(self, check_ids):
+                session.live.who, session.live.activity = "Tester", "is re-trying what failed"
+                if v_runner is None:
+                    return CheckRun()
+                return to_run(await asyncio.to_thread(v_runner.run_checks_dev, check_ids,
+                                                      session.project.harness / "runs" / session.tracer.run_id / "slices"))
+
+            async def final(self):
+                report = await session._run_verifier()
+                v = session.latest_verdict
+                rr = load_latest_run_report(session.project.harness)
+                if v is None:
+                    return Final(ok=False, layers_ok=False, report=report)
+                layers = bool(v.static_ok and v.boot_ok and v.hashes_ok)
+                failed = [(c.id, c.ledger_id or "", c.symptom or "failed") for c in v.checks if c.status != "pass"]
+                return Final(ok=v.overall == "pass", layers_ok=layers, failed=failed,
+                             unproven=list(rr.missing_ledger_checks) if rr else [], report=report)
+
+            async def recheck(self, failed):
+                session.live.who, session.live.activity = "Reviewer", "is checking whether the checks themselves are wrong"
+                objs = [SimpleNamespace(id=c, ledger_id=r, title=(session.ledger.entries[r].title if r in session.ledger.entries else c),
+                                        symptom=s) for c, r, s in failed]
+                retired = await asyncio.to_thread(recheck_stuck_checks, session.project.harness, session.ledger, objs,
+                                                  session.project.harness / "runs", settings=session.settings, tracer=session.tracer)
+                if retired:
+                    session.console.print(Text.from_markup(f"  [dim]↻ {len(retired)} check(s) were wrong, not the app; rewritten later[/]"))
+                return retired
+
+            def say(self, msg):
+                session.story.flush()
+                session.console.print(Text.from_markup(f"[bold {ACCENT}]{E(msg)}[/]" if msg.startswith("◆") else E(msg)))
+
+            def titles(self, ids):
+                return "; ".join(f"{i} {session.ledger.entries[i].title}: {session.ledger.entries[i].statement}"
+                                 for i in ids if i in session.ledger.entries)
+
+        thread = f"turn{turn}-{self.tracer.run_id}"
+        if plan_build:
+            core = [(i, self.ledger.entries[i].title, self.ledger.entries[i].statement) for i in core_ids(self.ledger)]
+            slices = await make_slices(core, self._slice_model)
+            details = len([e for e in self.ledger.by_status("approved", "done")]) - len(core)
+            self.console.print(Text.from_markup(
+                f"  [dim]{len(core)} core requirement(s) in {len(slices)} slice(s), each checked as it's built · "
+                f"{details} detail(s) built along the way[/]"))
+            out = await run_loop(Deps(), slices, thread=thread)
+        else:
+            brief = (f"The user asked: {text}\n\nMake that change (only that; keep existing visible text, labels and test "
+                     "ids as they are unless the change is about them), keep typecheck clean, then stop with one line. "
+                     "Don't write tests: the app is checked automatically after you.")
+            lv = self.latest_verdict
+            if lv is not None and lv.overall != "pass":
+                fails = [f"{c.id}: {c.title[:90]} — {(c.symptom or '')[:300]}" for c in lv.checks if c.status != "pass"][:8]
+                if fails:
+                    brief += "\n\nThese checks failed last time; fix their causes too:\n- " + "\n- ".join(fails)
+            out = await run_loop(Deps(), [], thread=thread, edit_brief=brief)
+        fin = out.final
+        self.tracer.write({"type": "pipeline_done", "role": "harness", "ok": out.ok, "slices": out.slices, "stopped": out.stopped})
+        if fin is not None and not out.ok:
+            bits = []
+            if fin.failed:
+                bits.append(f"{len(fin.failed)} check(s) failing: " + ", ".join(f"{c} ({r})" for c, r, _ in fin.failed[:4]))
+            if fin.unproven:
+                bits.append(f"not proven yet: {', '.join(fin.unproven[:6])}")
+            if not fin.layers_ok:
+                bits.append("the production build or boot fails")
+            self.console.print(Text.from_markup(
+                "  [#f5a742]◐[/] " + E(" · ".join(bits) or "not everything passed") +
+                "\n  [dim]type 'keep going' to fix these, or /deploy (it will list what isn't proven)[/]"))
+        await self._note_to_coordinator(text, f"Build finished: {'all checks pass' if out.ok else 'some items open'}; slices {out.slices}.")
+
+    async def _slice_model(self, prompt: str) -> list[dict]:
+        """Cheap grouping of core requirements into slices (intent role: Flash)."""
+        from langchain.agents import create_agent
+        from langchain.agents.structured_output import ToolStrategy
+        from pydantic import BaseModel, Field
+
+        class SliceSpec(BaseModel):
+            name: str = Field(description="What the user can try after this slice, 2-5 words")
+            ids: list[str]
+
+        class Slices(BaseModel):
+            slices: list[SliceSpec]
+
+        m, mw = role_stack("intent", self.settings, self.tracer, trace_role="slicer")
+        agent = create_agent(model=m, tools=[], middleware=mw, system_prompt="You plan build order for a web app.",
+                             response_format=ToolStrategy(Slices))
+        res = (await agent.ainvoke({"messages": [HumanMessage(content=prompt)]})).get("structured_response")
+        return [s.model_dump() for s in res.slices] if res else []
+
+    async def _pipeline_classic(self, text: str, turn: int, *, plan_build: bool) -> None:
         if plan_build:
             brief = ("Build the approved plan now: every APPROVED requirement in the ledger above, as a complete, working, "
                      "good-looking app. Start writing right away. Make sure typecheck, lint and the dev server are clean, "

@@ -325,7 +325,7 @@ def split_groups(items: list, size: int = 5, max_groups: int = 4) -> list[list]:
 
 def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, env: dict[str, str], settings: Settings,
                     tracer: Tracer, model: BaseChatModel | None = None, runner=run_browser, group_size: int = 5,
-                    max_groups: int = 4, reviewer=None, time_limit_s: float = 240) -> TesterOutcome:
+                    max_groups: int = 4, reviewer=None, time_limit_s: float = 240, quick: bool = False) -> TesterOutcome:
     """Check `requirements` against the running test environment and freeze what reproduced. Large plans are
     split into groups tested by parallel tester agents that share one browser pool and one freeze step."""
     project = stack.project
@@ -393,10 +393,18 @@ def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, 
                 n = next(ids)
             if n > budget:
                 return "Check budget used up. Return your TesterReport now."
-            bodies = [body, body] + ([variant_body, variant_body] if variant_body.strip() else [])
-            with cf.ThreadPoolExecutor(max_workers=len(bodies)) as pool:
-                runs = list(pool.map(run_once, bodies))
-            outcome, err = _outcome(runs[:2])
+            if quick:
+                # Slice check on the dev server (F95): one run; only a failure gets a confirming second run.
+                variant_body = ""
+                runs = [run_once(body)]
+                if runs[0].get("__error"):
+                    runs.append(run_once(body))
+                outcome, err = _outcome(runs) if len(runs) == 2 else ("pass", "")
+            else:
+                bodies = [body, body] + ([variant_body, variant_body] if variant_body.strip() else [])
+                with cf.ThreadPoolExecutor(max_workers=len(bodies)) as pool:
+                    runs = list(pool.map(run_once, bodies))
+                outcome, err = _outcome(runs[:2])
             probe = Probe(f"T{tag}{n}", requirement_id, expectation.strip()[:200], body, negative, outcome, err[:600], variant_body)  # type: ignore[arg-type]
             if variant_body.strip():
                 probe.variant_outcome, probe.variant_error = _outcome(runs[2:])  # type: ignore[assignment]
