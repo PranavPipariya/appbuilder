@@ -47,7 +47,8 @@ def _default_models() -> dict[str, ModelSettings]:
     flash = ModelSettings(model="deepseek/deepseek-v4-flash", fallback="deepseek/deepseek-v4.1-flash")
     # Then (same day, user: "use a more reliable, expensive one"): the builder and coordinator move to Sonnet 5,
     # boosting to Opus 5. DeepSeek V4 Pro had 4-5 minute calls and stopped mid-thought without editing (F65, F66).
-    builder_side = ModelSettings(model="anthropic/claude-sonnet-5", fallback="deepseek/deepseek-v4-pro")
+    # And then (user: "use a better building model, I don't mind"): Opus 5 builds, Sonnet 5 as fallback.
+    builder_side = ModelSettings(model="anthropic/claude-opus-5", fallback="anthropic/claude-sonnet-5")
     checker_side = ModelSettings(model="anthropic/claude-opus-5", fallback="anthropic/claude-sonnet-5")
     return {
         "orchestrator": builder_side,
@@ -74,7 +75,7 @@ class Settings(BaseModel):
     # "contract": the original path, checks written before code from the frozen UI contract.
     check_mode: Literal["spec_tester", "contract"] = "spec_tester"
     # The builder starts cheap; after repeated failed verifications (or a stuck stop) it switches to this.
-    builder_boost_model: str | None = "anthropic/claude-opus-5"
+    builder_boost_model: str | None = None   # the builder already runs on the strongest model
     boost_after_failed_verifications: int = 2
     test_env: bool = True
     llm_verifier: bool = False  # True: the verdict comes from an LLM reading the report (old path); default: from the report  # verify a production build on a fresh database, not the dev server
