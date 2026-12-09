@@ -143,28 +143,44 @@ builder may touch), and a correction updates the requirement and retires its old
 
 ---
 
-## 5. Building and verifying: the harness-run loop (`ui.Session._pipeline`, F62)
+## 5. Building and verifying: build as you go (`loop.py`, F95)
 
-After you approve a plan (and on every later edit turn) the harness runs this loop itself. No
-model chooses the next step.
+Since the redesign the harness builds the plan in **slices** and checks each one as it lands, instead of
+building everything and then verifying everything. Models never decide the order.
+
+**Core vs details** (`ledger.core_ids`): core = what the user stated (minus the design direction) plus one
+privacy requirement. Everything else (defaults, empty states, validation copy, layout, design) is a *detail*:
+built, listed as "built" in the plan, never separately proven. A 3-sentence idea gives ~4-8 core requirements.
 
 ```
-brief = approved plan  (or: your request + the last failing checks)
-loop (max 6 rounds, then ask you):
-    builder round  ── if a fix round changed no file: one push "make the fix now" (F66)
-    verification   ── §5.2
-    pass?                       → done ("your app is ready")
-    only checks missing, all passing, layers ok → re-verify without the builder (tester writes them)
-    only requirements the tester can't reach    → ask you once: accept as built (a) / defer (d)   (F69)
-    a frozen check failing again after app changes → Opus re-reviews it; wrong check → retired   (F67)
-    no progress 2 rounds or round limit → ask: k keep trying / d stop
-    next brief = "Verification failed. Fix the APP …" + the shaped report (symptoms, not check code)
+core requirements ──► 2-5 slices in build order (one Flash call; plain grouping if it fails)
+for each slice, in ONE builder memory (old tool output trimmed past 60k tokens):
+    builder builds the slice (slice 1 also sets up tables/layout/design for the whole plan)
+    tester (quick mode) writes a check per requirement and runs it ONCE against the dev server
+        (a failure is confirmed by a second run; nothing is rebuilt) → frozen as UT-NN
+    failing? same symptom on ≥2 checks → Opus reviews the checks first (wrong checks are retired)
+             otherwise the builder fixes it right away, at most 2 tries, then the loop moves on
+    screen: ◆ slice 2/4 · Add and list notes  →  ✓ Add and list notes · 2 check(s) pass
+final pass: clean production build + boot + signed-out API sweep + every check once (+ the tester for any
+            core requirement still without a check); one fix try if something real fails
+result: "N of M core features proven · K details built"; open items listed; never asks k/d, never loops
 ```
 
-The chat model (orchestrator) is still there for conversation; after a loop its memory is updated
-with a summary (`_note_to_coordinator`). If the orchestrator path is ever used, it is fenced:
-only `builder`/`verifier` may be called (`OnlyOurSubagents`, F59), it has a loop guard, and a
-stuck or step-limit turn is put back on track by the harness (F61).
+Deploy is always available; unproven or failing items are listed by the gate (§6). `build_mode: "classic"`
+in `~/.appbuilder/settings.json` restores the old loop (build all → full verification rounds); the git tag
+`pre-redesign` is the state before this change.
+
+**Measured** (`appbuilder smoke`, private notes app, all models on DeepSeek Flash): 4 slices built and checked
+in 4m54s, final pass 33 s, **5m27s total, $0.135**. The same kind of app took 20-30 minutes and $3-5 before.
+
+### Testing the harness itself (fast, cheap)
+
+1. **Loop tests with stand-ins** (`tests/test_loop.py`): every loop scenario (clean, fix, stuck slice,
+   same-symptom review, no credit, final fix, broken production build, edit turn) in 0.02 s, $0.
+2. **`uv run appbuilder smoke [--deploy]`**: a tiny app end to end through the real Docker stack (and Neon +
+   Vercel with `--deploy`), every model on DeepSeek Flash (`APPBUILDER_CHEAP=1`). Tests wiring, not quality:
+   ~5 minutes, ~$0.15. Prints time, cost, outcome and a screen log.
+3. One real run (real models, fresh prompt) per milestone, for quality.
 
 ### 5.1 The builder (`builder.py`, `sandbox.py`, `guards.py`)
 
@@ -195,7 +211,7 @@ An isolated agent (`create_agent` from the builder spec) with:
   accessible labels + `data-testid`; **never rename working UI text, labels or test ids that
   checks use** (F64); don't write tests.
 
-### 5.2 Verification (`checks.VerificationRunner.run`)
+### 5.2 Verification layers (`checks.VerificationRunner.run`, used by the final pass)
 
 Each run writes `.harness/runs/<run>/verify/`. Layers, in order:
 

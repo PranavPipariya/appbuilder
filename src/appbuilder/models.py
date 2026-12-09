@@ -52,6 +52,41 @@ def chat_model(ms: ModelSettings, *, model_name: str | None = None) -> ChatOpenR
     )
 
 
+class ModelCallTimeout(TimeoutError):
+    pass
+
+
+class CallTimeout(AgentMiddleware):
+    """A wall-clock limit on every model call, enforced by the harness. The client's own `timeout` setting is
+    ignored by the OpenRouter SDK: a call with a 1 s timeout ran for over 5 minutes, and a smoke run sat 25
+    minutes on one tester call (F98). Over the limit, the call is abandoned and raises, so retry and the
+    fallback model take over."""
+
+    def __init__(self, seconds: int) -> None:
+        super().__init__()
+        self.seconds = seconds
+
+    def wrap_model_call(self, request, handler):
+        import concurrent.futures as cf
+        import contextvars
+        ctx = contextvars.copy_context()
+        pool = cf.ThreadPoolExecutor(max_workers=1)
+        fut = pool.submit(ctx.run, handler, request)
+        try:
+            return fut.result(timeout=self.seconds)
+        except cf.TimeoutError:
+            raise ModelCallTimeout(f"model call took over {self.seconds}s; abandoned") from None
+        finally:
+            pool.shutdown(wait=False)
+
+    async def awrap_model_call(self, request, handler):
+        import asyncio
+        try:
+            return await asyncio.wait_for(handler(request), timeout=self.seconds)
+        except asyncio.TimeoutError:
+            raise ModelCallTimeout(f"model call took over {self.seconds}s; abandoned") from None
+
+
 def tool_error_observation(exc: Exception, request: Any) -> str:
     """A5: tool failures become instructions the model can act on, never raw stack dumps."""
     name = request.tool_call.get("name", "tool")
@@ -91,9 +126,10 @@ def role_stack(
         ToolCallLimitMiddleware(run_limit=tool_call_limit or settings.tool_call_limit_per_run, exit_behavior="end"),
     ]
     if model_override is None:
-        mw.append(ModelRetryMiddleware(max_retries=3, initial_delay=1.0, max_delay=30.0))
+        mw.append(ModelRetryMiddleware(max_retries=2, initial_delay=1.0, max_delay=30.0))
         if ms.fallback:
             mw.append(ModelFallbackMiddleware(chat_model(ms, model_name=ms.fallback)))
+    mw.append(CallTimeout(ms.timeout_s))     # inside retry/fallback: each attempt gets its own limit (F98)
     mw += [
         ModelRefusalMiddleware(),
         CacheBreakpoints(),

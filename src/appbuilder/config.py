@@ -33,7 +33,7 @@ class ModelSettings(BaseModel):
     reasoning_effort: Literal["low", "medium", "high"] | None = None
     show_reasoning: bool = False  # stream the reasoning text (the planner shows it live; no extra cost)
     # A stuck provider call used to hang a build for ~4 min (F65). Past this the call fails over to `fallback`.
-    timeout_s: int = 120
+    timeout_s: int = 150   # enforced by the harness per attempt (CallTimeout, F98); the builder gets longer
 
 
 def _default_models() -> dict[str, ModelSettings]:
@@ -57,7 +57,7 @@ def _default_models() -> dict[str, ModelSettings]:
     return {
         "orchestrator": flash,
         "intent": flash.model_copy(update={"show_reasoning": True, "max_tokens": 16000}),  # reasoning alone hit 6.7k of 8k
-        "builder": builder_side.model_copy(update={"max_tokens": 16000}),
+        "builder": builder_side.model_copy(update={"max_tokens": 16000, "timeout_s": 240}),
         "verifier": checker_side,
         # Writing checks is high-volume back-and-forth: Sonnet 5 (strong, ~2x faster, 40% of Opus's price). Every
         # judgment that decides something (failure review before freezing, verdict, plan check) stays on Opus 5.
