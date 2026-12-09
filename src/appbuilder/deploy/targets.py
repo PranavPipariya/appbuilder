@@ -14,6 +14,7 @@ import json
 import os
 import re
 import subprocess
+import time
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -131,6 +132,25 @@ class DeployTarget(Protocol):
     def attach_domain(self, env: Env, domain: str) -> list[str]: ...
 
 
+def is_public(url: str) -> bool:
+    """True when the site answers without Vercel's login wall."""
+    import urllib.error
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+    try:
+        r = urllib.request.build_opener(NoRedirect).open(url + "/sign-in", timeout=15)
+        body, code, loc = r.read(4000).decode("utf-8", "ignore"), r.status, ""
+    except urllib.error.HTTPError as e:
+        body, code, loc = e.read(4000).decode("utf-8", "ignore"), e.code, e.headers.get("location") or ""
+    except Exception:
+        return False
+    if "Vercel Authentication" in body or "vercel.com/sso" in loc or "_vercel_sso" in loc or code in (401, 403):
+        return False
+    return code < 500
+
+
 VERCEL_MIN = (47, 2, 2)
 
 
@@ -182,14 +202,24 @@ class VercelTarget:
         deployment = urls[-1]
         return self.public_url(deployment) if prod else deployment
 
-    def public_url(self, deployment: str) -> str:
-        """The production domain (public), not the generated deployment URL (behind Vercel's login by default)."""
-        try:
-            out = _cli(["vercel", "inspect", deployment], env=self.env, timeout=120)
-        except DeployError:
-            return deployment
-        aliases = [u for u in re.findall(r"https://[a-z0-9.-]+\.vercel\.app", out) if u != deployment]
-        return min(aliases, key=len) if aliases else deployment
+    def public_url(self, deployment: str, wait_s: int = 45) -> str:
+        """The production domain anyone can open, not a URL behind Vercel's login. The team-scoped alias
+        (`<app>-<team>-projects.vercel.app`) is protected, and the public one (`<app>-xx.vercel.app`) can appear
+        a few seconds after the deploy returns, so look until a public alias answers (F72)."""
+        deadline, fallback = time.time() + wait_s, deployment
+        while True:
+            try:
+                out = _cli(["vercel", "inspect", deployment], env=self.env, timeout=120)
+            except DeployError:
+                out = ""
+            aliases = sorted({u for u in re.findall(r"https://[a-z0-9.-]+\.vercel\.app", out) if u != deployment}, key=len)
+            fallback = aliases[0] if aliases else fallback
+            for u in aliases:
+                if is_public(u):
+                    return u
+            if time.time() > deadline:
+                return fallback
+            time.sleep(5)
 
     def deploy_preview(self, project: Project, sha: str, database_url: str) -> Env:
         return Env(kind="preview", url=self._deploy(project, database_url, False), app=project.slug)
