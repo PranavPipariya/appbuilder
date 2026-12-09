@@ -85,10 +85,11 @@ def main(argv: list[str] | None = None) -> int:
     p_imp.add_argument("name", nargs="?")
     p_smoke = sub.add_parser("smoke", help="tiny app end to end on the cheapest models (tests the wiring; cents)")
     p_smoke.add_argument("--deploy", action="store_true", help="also /deploy it through Neon + Vercel")
+    p_smoke.add_argument("--keep", action="store_true", help="keep the smoke project afterwards (default: removed)")
     args = ap.parse_args(argv)
     if args.cmd == "smoke":
         from .smoke import run as smoke_run
-        return smoke_run(deploy=args.deploy)
+        return smoke_run(deploy=args.deploy, keep=args.keep)
     if args.cmd is None:
         args.cmd, args.name = ("resume", None) if Project.list() else ("new", None)
     try:

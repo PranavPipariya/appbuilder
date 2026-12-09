@@ -275,7 +275,21 @@ class Session:
                 else:
                     self.console.print(f"[#f5a742]⚠[/] stack healthy, but preview withheld:\n{boot.summary()}")
             except StackError as e:
-                self.console.print(f"[#e06c75]✗ stack failed to start[/]\n{E(REDACTOR.text(str(e))[-1500:])}")
+                msg = str(e)
+                if "no space left on device" in msg:
+                    # F102: Docker's disk filled up; the session used to carry on and "test" containers that didn't exist.
+                    self.console.print(Text.from_markup(
+                        "[#e06c75]✗ Docker is out of disk space, so your app can't start.[/]\n"
+                        "  Free some, then run this again:\n"
+                        "  [bold]docker builder prune[/]   (build cache; safe)\n"
+                        "  [bold]docker volume prune[/]    (data of apps that aren't running; their local databases go)\n"
+                        "  and check your Mac has free space (System Settings → General → Storage)."))
+                else:
+                    self.console.print(f"[#e06c75]✗ your app's containers didn't start[/]\n{E(REDACTOR.text(msg)[-1500:])}")
+                self.console.print(Text.from_markup("[dim]Nothing can be built or checked until they do. Fix the above and run "
+                                                    f"`appbuilder resume {self.project.slug}`.[/]"))
+                await self.supervisor.stop()
+                return
         try:
             async with AsyncSqliteSaver.from_conn_string(str(self.project.checkpoint_db)) as cp:
                 runner = VerificationRunner(self.stack, self.ledger, workers=self.settings.playwright_workers,

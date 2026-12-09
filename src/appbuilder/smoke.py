@@ -24,7 +24,7 @@ IDEA = "a private notes list: I sign up, add notes with a title, see them newest
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\r")
 
 
-def run(deploy: bool = False, timeout_min: int = 30) -> int:
+def run(deploy: bool = False, timeout_min: int = 30, keep: bool = False) -> int:
     try:
         import pexpect
     except ImportError:
@@ -86,4 +86,21 @@ def run(deploy: bool = False, timeout_min: int = 30) -> int:
         cost = sum(json.loads(l).get("usd") or 0 for l in cost_file.read_text().splitlines() if l.strip())
     print(f"smoke {name}: {result} in {elapsed / 60:.1f} min · ${cost:.3f}" + (f" · {link}" if link else ""))
     print(f"full screen log: {log_path}")
+    if not keep:
+        cleanup(name)
     return 0 if result in ("ready", "open items") else 1
+
+
+def cleanup(name: str) -> None:
+    """A smoke project is throwaway: remove its containers, volumes and folder (F102: five smoke runs filled
+    Docker's disk and the sixth couldn't start). The screen log is kept."""
+    import shutil
+    from .stack import Stack
+    from .workspace import Project
+    proj = PROJECTS_ROOT / name
+    try:
+        Stack(Project.open(name)).down(volumes=True)
+    except Exception as e:  # never leave the user with a half-deleted project and no word about it
+        print(f"couldn't remove the smoke project's containers ({type(e).__name__}); remove {proj} by hand")
+        return
+    shutil.rmtree(proj, ignore_errors=True)
