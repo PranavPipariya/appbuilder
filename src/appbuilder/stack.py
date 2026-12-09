@@ -90,7 +90,14 @@ class Stack:
         stop_other_stacks(except_name=self.name, progress=progress)
         progress("starting containers")
         self.compose("up", "-d", "--remove-orphans")
-        self.wait_healthy("web", health_timeout, progress)
+        try:
+            self.wait_healthy("web", health_timeout, progress)
+        except StackError:
+            # A stopped-and-restarted web container can keep failing its start command while a fresh one from
+            # the same config works (F83: migrate exited 1 with no message until the container was recreated).
+            progress("web didn't come up; recreating it once")
+            self.compose("up", "-d", "--force-recreate", "--no-deps", "web")
+            self.wait_healthy("web", health_timeout, progress)
         self.assert_isolated()
 
     def down(self, volumes: bool = False) -> None:

@@ -177,13 +177,29 @@ def test_vercel_production_link_is_the_public_domain_and_corepack_is_on(monkeypa
         if args[:2] == ["vercel", "inspect"]:
             return ("Aliases\n  ╶ https://habits-pranav.vercel.app\n  ╶ https://habits.vercel.app\n"
                     "  ╶ https://habits-k3j2h1-pranav.vercel.app\n")
+        if args[:3] == ["vercel", "env", "ls"]:
+            added = [a[3] for a, _ in calls if a[:3] == ["vercel", "env", "add"]]
+            return "\n".join(f" {n}  Hidden  Secret  Production  1s ago" for n in added)
         return ""
     monkeypatch.setattr(targets, "_cli", fake_cli)
+    monkeypatch.setattr(targets, "is_public", lambda u: u == "https://habits.vercel.app")
     monkeypatch.setattr(targets.subprocess, "run", lambda *a, **k: None)
     project = type("P", (), {"app": "/tmp/x", "slug": "habits", "secrets": lambda self: {"BETTER_AUTH_SECRET": "s"}})()
     url = targets.VercelTarget({})._deploy(project, "postgres://u:p@ep-x.neon.tech/db", prod=True)
     assert url == "https://habits.vercel.app"                                  # public, not the login-protected one
-    assert (["vercel", "env", "add", "ENABLE_EXPERIMENTAL_COREPACK", "production"], "1") in calls
+    assert (["vercel", "env", "add", "ENABLE_EXPERIMENTAL_COREPACK", "--environment", "production", "--yes", "--force",
+             "--sensitive"], "1") in calls
+
+
+def test_env_that_vercel_silently_dropped_stops_the_deploy(monkeypatch):
+    """F82: without a terminal, CLI 68 stopped at "Git branch?" and exited 0 having added nothing."""
+    import pytest
+    import appbuilder.deploy.targets as targets
+    monkeypatch.setattr(targets, "_cli", lambda args, **k: "")          # env ls shows nothing
+    monkeypatch.setattr(targets.subprocess, "run", lambda *a, **k: None)
+    project = type("P", (), {"app": "/tmp/x", "slug": "s", "secrets": lambda self: {}})()
+    with pytest.raises(targets.DeployError, match="DATABASE_URL"):
+        targets.VercelTarget({})._deploy(project, "postgres://u:p@ep-x.neon.tech/db", prod=False)
 
 
 def test_gate_accepts_spec_tester_checks_on_privacy_requirements(tmp_path):

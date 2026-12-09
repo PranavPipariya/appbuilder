@@ -180,6 +180,7 @@ class VercelTarget:
     def __init__(self, secrets: dict[str, str]) -> None:
         self.token = secrets.get("VERCEL_TOKEN", "")
         self.env = clean_env(VERCEL_TOKEN=self.token) if self.token else clean_env()
+        self._env_names: dict[str, set[str]] = {}
 
     def preflight(self) -> Preflight:
         # A VERCEL_TOKEN in deploy.env wins; otherwise the user's own `vercel login` session works too.
@@ -202,8 +203,20 @@ class VercelTarget:
         return {"vercel_project": project.slug}
 
     def _set_env(self, project: Project, name: str, value: str, target: str) -> None:
-        subprocess.run(["vercel", "env", "rm", name, target, "--yes"], capture_output=True, text=True, env=self.env, cwd=project.app)
-        _cli(["vercel", "env", "add", name, target], env=self.env, input=value, cwd=project.app)
+        # Non-interactive form: value on stdin, `--yes` answers "which Git branch?" (all of them) for previews,
+        # `--force` overwrites. Without a terminal, CLI 68 stopped at that question and exited 0 having added
+        # nothing, so a preview ran with no DATABASE_URL and answered 500 (F82). Never trust the exit code: check.
+        _cli(["vercel", "env", "add", name, "--environment", target, "--yes", "--force", "--sensitive"],
+             env=self.env, input=value, cwd=project.app)
+        self._env_names.setdefault(target, set()).add(name)
+
+    def _check_env(self, project: Project, target: str) -> None:
+        listed = _cli(["vercel", "env", "ls", target], env=self.env, cwd=project.app)
+        rows = [l.split() for l in listed.splitlines()]
+        present = {r[0] for r in rows if r and any(target.lower() in c.lower() for c in r[1:])}
+        missing = sorted(self._env_names.get(target, set()) - present)
+        if missing:
+            raise DeployError(f"Vercel didn't keep these {target} variables: {', '.join(missing)} (names only); deploy stopped")
 
     def _deploy(self, project: Project, database_url: str, prod: bool) -> str:
         target = "production" if prod else "preview"
@@ -213,6 +226,7 @@ class VercelTarget:
         self._set_env(project, "ENABLE_EXPERIMENTAL_COREPACK", "1", target)
         for k, v in project.secrets().items():
             self._set_env(project, k, v, target)
+        self._check_env(project, target)
         out = _cli(["vercel", "deploy", "--yes", *(["--prod"] if prod else [])], env=self.env, cwd=project.app)
         urls = re.findall(r"https://[a-z0-9.-]+\.vercel\.app", out)
         if not urls:
