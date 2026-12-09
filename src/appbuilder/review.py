@@ -93,7 +93,9 @@ async def review_turn(project: Project, ledger: Ledger, *, request: str, base: s
                "scope_expansions": expansions or [], "diff": turn_diff(project, base)}
     m, mw = role_stack("reviewer", settings, tracer, model_override=model)
     agent = create_agent(model=m, tools=[], middleware=mw, system_prompt=REVIEW_PROMPT, response_format=ToolStrategy(DecisionReport))
-    report: DecisionReport = (await agent.ainvoke({"messages": [{"role": "user", "content": json.dumps(payload)}]}))["structured_response"]
+    report: DecisionReport | None = (await agent.ainvoke({"messages": [{"role": "user", "content": json.dumps(payload)}]})).get("structured_response")
+    if report is None:   # the model call failed (e.g. no credit): no report this turn rather than a crash
+        return None
     inferred: list[str] = []
     for u in report.unrequested:
         if u.reasonable:
