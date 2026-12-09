@@ -41,7 +41,7 @@ def run(deploy: bool = False, timeout_min: int = 30, keep: bool = False) -> int:
     c.logfile_read = log
     pats = [r"What do you want to build", r"Enter for the recommended", r"approve, or change something",
             r"How do you want to work", r"\[y/N\]", r"k to keep trying|a to accept it as built",
-            r"Your app is ready|Not done yet|type 'keep going'", r"Live at https?://\S+|deploy · \w+",
+            r"Your app is ready|Not done yet", r"Live at https?://\S+|deploy · \w+",
             r"Type a new cap in dollars", r"Where should it go live|Custom domain\?"]
     result, deployed, link = "timeout", False, ""
     deadline = time.time() + timeout_min * 60
@@ -64,10 +64,16 @@ def run(deploy: bool = False, timeout_min: int = 30, keep: bool = False) -> int:
         elif i == 5:
             c.sendline("d" if "keep trying" in (c.after or "") else "a")
         elif i == 6:
+            if deployed:
+                continue                       # the finish card can repeat; the deploy result is what we wait for
             result = "ready" if "ready" in (c.after or "") else "open items"
-            if deploy and not deployed:
+            if deploy:
                 deployed = True
-                time.sleep(2); c.sendline("/deploy")
+                try:
+                    c.expect(r"›", timeout=120)   # wait until the turn is over and the prompt is back
+                except Exception:
+                    pass
+                time.sleep(3); c.sendline("/deploy")
                 continue
             break
         elif i == 7:
