@@ -14,6 +14,7 @@ from test_intent import DRAFT
 
 def test_same_family_verifier_switch():
     s = Settings()
+    s.models["builder"] = s.models["builder"].model_copy(update={"model": "deepseek/deepseek-v4-pro"})
     assert s.for_role("verifier").model != s.for_role("builder").model
     s.ablate = ["same_family_verifier"]
     assert s.for_role("verifier").model == s.for_role("builder").model == s.for_role("reviewer").model
