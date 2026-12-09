@@ -288,12 +288,32 @@ implementation decisions. The turn is committed to `app/`'s git.
    synthetic user signs up; then synthetic users are deleted from production.
 10. Optional custom domain: DNS records shown, polled for DNS + TLS, smoke again.
 
-### 6.2 Neon API mode (if you add `NEON_API_KEY`)
+### 6.2 Neon API mode (`NEON_API_KEY` set; now the default here)
 
-Same gate, plus: a migration dry-run on a throwaway Neon branch, a **preview** deploy on its own
-Neon branch with a smoke test, the approval card shows the preview's verdict, then production, then
-the preview and its branch are torn down. Vercel previews sit behind Vercel login, so their smoke
-is marked "not smoke-tested (Vercel login)".
+Works for any project:
+
+1. Card + preflight as above.
+2. **Gate**: hard stops are a failing production build/boot, broken check integrity, a failing security check
+   or committed secrets. Unproven or failing requirements are **warnings**: listed, then "Deploy anyway? [y/N]"
+   (publish an unfinished app on purpose, like Lovable; F80).
+3. **App branch** `app-<slug>` in `NEON_PROJECT_ID` (found or created). A new branch is a copy of its
+   parent, so it is **emptied first** (public + drizzle schemas dropped) so apps never share tables (F79).
+4. **Migration dry run** on a throwaway branch `migrate-<sha7>[-n]`, then deleted.
+5. **Preview**: branch `preview-<sha7>[-n]`, migrated; Vercel preview with env set non-interactively
+   (`vercel env add NAME --environment preview --yes --force --sensitive`, value on stdin) and **verified with
+   `vercel env ls`** before deploying (CLI 68 used to exit 0 having added nothing; F82). Vercel puts previews
+   behind its login; that is detected (302 to SSO) and reported as "not smoke-tested", not as a failure (F81).
+6. **Approval** `[y/N]` with the preview's verdict. No → preview removed (`vercel remove <url> --confirm-name
+   <url> --safe`; agents can't use `--yes` any more, F86) and its branch deleted.
+7. **Production**: migrations on the app branch, `vercel deploy --prod`, public alias found (any alias that
+   isn't behind Vercel's login, polled up to 90 s; F85), smoke test, synthetic users deleted, preview and its
+   branch torn down.
+
+Retries at the same commit get fresh throwaway/preview resources (`#2`, `-2` suffixes); a commit already in
+production is reported (link re-checked, smoke-tested), never redeployed (F84).
+
+**Proven end to end**: the shopping app (https://shopping-nu-one.vercel.app) went through every step above
+on 9 Dec 2026; Neon now holds only `production`, `app-habits2`, `app-shopping`.
 
 ### 6.3 Journal
 
