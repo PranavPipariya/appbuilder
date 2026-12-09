@@ -125,6 +125,36 @@ class BuildFirst(AgentMiddleware):
         return self._refuse(request.tool_call) or await handler(request)
 
 
+class OnlyOurSubagents(AgentMiddleware):
+    """deepagents silently adds a `general-purpose` subagent with none of the harness's guards, tracing or
+    budget. An orchestrator asked to "verify and fix" handed it the job and ran unseen for 4 minutes (F59).
+    Only the harness's own subagents may be called."""
+
+    def __init__(self, allowed: set[str]) -> None:
+        super().__init__()
+        self.allowed = allowed
+
+    @property
+    def name(self) -> str:
+        return "OnlyOurSubagents"
+
+    def _refuse(self, tc) -> ToolMessage | None:
+        if tc["name"] != "task":
+            return None
+        sub = (tc.get("args") or {}).get("subagent_type")
+        if sub in self.allowed:
+            return None
+        return ToolMessage(content=(f"Refused: `{sub}` isn't available. Use only {', '.join(f'`{a}`' for a in sorted(self.allowed))}: "
+                                    "`builder` writes and fixes code, `verifier` checks the app."),
+                           tool_call_id=tc["id"], name="task", status="error")
+
+    def wrap_tool_call(self, request, handler):
+        return self._refuse(request.tool_call) or handler(request)
+
+    async def awrap_tool_call(self, request, handler):
+        return self._refuse(request.tool_call) or await handler(request)
+
+
 def spec_tester_prompt() -> str:
     """The orchestrator prompt for spec-tester mode: no check author before the build; the verifier's run
     builds a clean test environment and a spec-only tester writes checks for requirements without them."""
@@ -282,7 +312,10 @@ async def build_orchestrator(
         *service_tools(supervisor),
         *ledger_tools(ledger, "orchestrator", allow=("view",)),
     ]
-    orch_mw: list[AgentMiddleware] = [steering, *([] if settings.off("ledger_injection") else [ledger_inj])]
+    subagents = ([builder_bundle.spec, verifier_bundle.verify_spec] if settings.check_mode == "spec_tester"
+                 else [builder_bundle.spec, verifier_bundle.author_spec, verifier_bundle.verify_spec])
+    orch_mw: list[AgentMiddleware] = [OnlyOurSubagents({sa["name"] for sa in subagents}),
+                                      steering, *([] if settings.off("ledger_injection") else [ledger_inj])]
     if settings.check_mode == "spec_tester" and isinstance(verifier_bundle.runner, VerificationRunner):
         orch_mw.append(BuildFirst(project))   # stand-in runners in unit tests never build anything
     if done_gate_enabled:
@@ -297,8 +330,7 @@ async def build_orchestrator(
         middleware=orch_mw,
         backend=backend,
         permissions=ORCHESTRATOR_PERMISSIONS,
-        subagents=[builder_bundle.spec, verifier_bundle.verify_spec] if settings.check_mode == "spec_tester"
-        else [builder_bundle.spec, verifier_bundle.author_spec, verifier_bundle.verify_spec],
+        subagents=subagents,
         checkpointer=checkpointer,
         name="orchestrator",
     )

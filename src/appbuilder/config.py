@@ -40,11 +40,14 @@ def _default_models() -> dict[str, ModelSettings]:
     # the behavior test that decides which questions to ask) runs on Opus 5, a different family from
     # the builder, with Sonnet 5 as fallback. Not the 5.5 generation: Opus/Sonnet 5.5 and Fable 5.2 reject
     # forced tool calls, which our structured answers rely on (F44). Was Haiku 5.5 (7 Dec, low-credit lock).
-    builder_side = ModelSettings(model="deepseek/deepseek-v4-flash", fallback="deepseek/deepseek-v4.1-flash")
+    # Reliability first (9 Dec 2026, user): the orchestrator and builder run on DeepSeek V4 Pro (Flash had to be
+    # boosted to Pro in most real runs anyway); planning stays on Flash, where it already works well.
+    flash = ModelSettings(model="deepseek/deepseek-v4-flash", fallback="deepseek/deepseek-v4.1-flash")
+    builder_side = ModelSettings(model="deepseek/deepseek-v4-pro", fallback="deepseek/deepseek-v4-flash")
     checker_side = ModelSettings(model="anthropic/claude-opus-5", fallback="anthropic/claude-sonnet-5")
     return {
         "orchestrator": builder_side,
-        "intent": builder_side.model_copy(update={"show_reasoning": True, "max_tokens": 16000}),  # reasoning alone hit 6.7k of 8k
+        "intent": flash.model_copy(update={"show_reasoning": True, "max_tokens": 16000}),  # reasoning alone hit 6.7k of 8k
         "builder": builder_side.model_copy(update={"max_tokens": 16000}),
         "verifier": checker_side,
         # Writing checks is high-volume back-and-forth: Sonnet 5 (strong, ~2x faster, 40% of Opus's price). Every
@@ -67,7 +70,7 @@ class Settings(BaseModel):
     # "contract": the original path, checks written before code from the frozen UI contract.
     check_mode: Literal["spec_tester", "contract"] = "spec_tester"
     # The builder starts cheap; after repeated failed verifications (or a stuck stop) it switches to this.
-    builder_boost_model: str | None = "deepseek/deepseek-v4-pro"
+    builder_boost_model: str | None = "anthropic/claude-sonnet-5"
     boost_after_failed_verifications: int = 2
     test_env: bool = True
     llm_verifier: bool = False  # True: the verdict comes from an LLM reading the report (old path); default: from the report  # verify a production build on a fresh database, not the dev server
