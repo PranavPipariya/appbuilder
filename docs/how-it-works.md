@@ -94,7 +94,7 @@ All calls go through OpenRouter (`ChatOpenRouter`), per role:
 
 | Role | Model | Fallback | Why |
 |---|---|---|---|
-| builder | **Sonnet 5**, boosts to **Opus 5** after 2 failed verifications (or when you answer `k`) | Opus 5 | Cost: ~40% of Opus per call; Opus only when a build is struggling. |
+| builder | **Sonnet 5**; **Opus 5** only when you answer `k` to "keep trying with a stronger model" | Opus 5 | Cost: ~40% of Opus per call. Never switches up by itself (F90). |
 | intent (planning), chat answers | DeepSeek V4 Flash | V4.1 Flash | Cheap and fast; the chat model no longer drives the build. |
 | tester, explorer, decision report | Sonnet 5 | Opus 5 | High-volume work. |
 | verifier role: failure review, stuck-check review, plan consistency | **Opus 5** | Sonnet 5 | Every call that decides a verdict. |

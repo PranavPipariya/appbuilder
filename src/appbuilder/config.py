@@ -80,7 +80,9 @@ class Settings(BaseModel):
     check_mode: Literal["spec_tester", "contract"] = "spec_tester"
     # The builder starts cheap; after repeated failed verifications (or a stuck stop) it switches to this.
     builder_boost_model: str | None = "anthropic/claude-opus-5"
-    boost_after_failed_verifications: int = 2
+    # Never automatic (F90): two verifications failed because of the harness's own sign-up helper, the builder
+    # switched itself to Opus and spent $2.58 "fixing" a working app. Opus only when the user answers `k`.
+    boost_after_failed_verifications: int = 999
     test_env: bool = True
     llm_verifier: bool = False  # True: the verdict comes from an LLM reading the report (old path); default: from the report  # verify a production build on a fresh database, not the dev server
     explore_after_build: bool = True  # light exploring pass + advisory judge after a verified plan build
