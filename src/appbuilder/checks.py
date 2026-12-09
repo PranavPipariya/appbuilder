@@ -1247,6 +1247,8 @@ class VerificationRunner:
 
         # 0. Link checks named after ledger entries (author slip-up; changes the ledger, never the specs)
         autolink_checks(self.ledger, self.project.harness / "acceptance")
+        from .tester import migrate_helpers   # harness helper fixes reach checks frozen before them (F68)
+        migrate_helpers(self.project.harness)
 
         # Fast fix rounds: after a failed run and a code change, rerun only what failed, on the dev server.
         # Still failing → report in seconds. All fixed → fall through to the full clean verification.

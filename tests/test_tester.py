@@ -268,3 +268,14 @@ def test_a_frozen_check_that_keeps_failing_is_reviewed_and_retired_when_wrong(tm
     assert retired == ["UT-01"]
     assert not (spec / "ut-01.spec.ts").exists() and (spec / "ut-02.spec.ts").exists()
     assert "UT-01" not in led.entries[add].checks and "UT-02" in led.entries[private].checks
+
+
+def test_old_signup_helper_in_frozen_checks_is_migrated(tmp_path):
+    """F68: signUp(page, "Validation User") built an email with a space; sign-up rightly refused it forever."""
+    from appbuilder.tester import OLD_EMAIL_LINE, NEW_EMAIL_LINE, migrate_helpers
+    p, *_ = _setup(tmp_path)
+    spec = p.harness / "acceptance" / "spec"
+    spec.mkdir(parents=True, exist_ok=True)
+    (spec / "ut-01.spec.ts").write_text(f"async function signUp(page, label) {{\n{OLD_EMAIL_LINE}\n}}")
+    assert migrate_helpers(p.harness) == 1
+    assert NEW_EMAIL_LINE in (spec / "ut-01.spec.ts").read_text() and migrate_helpers(p.harness) == 0

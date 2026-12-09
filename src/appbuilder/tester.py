@@ -53,7 +53,8 @@ async function firstVisible(cands) {
 }
 async function signUp(page, label = "user") {
   const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  const email = `${label}-${id}@example.test`;
+  // labels like "Validation User" or an email made invalid addresses that sign-up rightly refused (F68)
+  const email = `${String(label).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) || "user"}-${id}@example.test`;
   const password = "test-password-123";
   await page.goto("/sign-up");
   const name = page.getByLabel(/^\s*(full\s+)?name/i);
@@ -449,9 +450,29 @@ def _review_failure_llm(settings: Settings, tracer: Tracer, model: BaseChatModel
 
     def review(req: Entry, probe: "Probe", snapshot: str) -> FailureReview:
         msg = json.dumps({"requirement": f"{req.title}: {req.statement}", "check_expects": probe.expectation,
-                          "check_code": probe.body[:3000], "error": probe.error[:800], "page_when_it_failed": snapshot[:6000]})
+                          "check_code": probe.body[:6000], "error": probe.error[:800], "page_when_it_failed": snapshot[:6000]})
         return agent.invoke({"messages": [{"role": "user", "content": msg}]})["structured_response"]
     return review
+
+
+OLD_EMAIL_LINE = '  const email = `${label}-${id}@example.test`;'
+NEW_EMAIL_LINE = '  // labels like "Validation User" or an email made invalid addresses that sign-up rightly refused (F68)\n  const email = `${String(label).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) || "user"}-${id}@example.test`;'
+
+
+def migrate_helpers(harness: Path) -> int:
+    """Checks embed the harness helpers when frozen. A helper bug fixed later is the harness's bug, not the
+    check's: patch the embedded copy and re-record the hashes (F68). Returns files changed."""
+    from .checks import record_hashes
+    n = 0
+    for d in (harness / "acceptance", harness / "hidden"):
+        for f in d.rglob("*.spec.ts") if d.exists() else []:
+            t = f.read_text()
+            if OLD_EMAIL_LINE in t:
+                f.write_text(t.replace(OLD_EMAIL_LINE, NEW_EMAIL_LINE))
+                n += 1
+    if n:
+        record_hashes(harness)
+    return n
 
 
 def recheck_stuck_checks(harness: Path, ledger: Ledger, failing: list, evidence_root: Path, *, settings: Settings,
@@ -476,8 +497,7 @@ def recheck_stuck_checks(harness: Path, ledger: Ledger, failing: list, evidence_
                 snap = ctx.read_text()[:6000]
                 break
         code = spec.read_text()
-        body = code.split("test(", 1)[-1] if "test(" in code else code
-        probe = Probe(c.id, c.ledger_id, c.title, body[:3000], False, "fail", (c.symptom or "")[:800])
+        probe = Probe(c.id, c.ledger_id, c.title, code[-6000:], False, "fail", (c.symptom or "")[:800])
         try:
             verdict = review(ledger.entries[c.ledger_id], probe, snap)
         except Exception as e:
