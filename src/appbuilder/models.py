@@ -46,6 +46,7 @@ def chat_model(ms: ModelSettings, *, model_name: str | None = None) -> ChatOpenR
         # Always cap output: OpenRouter pre-authorizes at the max output cost (Phase 0, F6).
         max_tokens=ms.max_tokens,
         max_retries=0,  # retries live in ModelRetryMiddleware so they're traced and backed off
+        timeout=ms.timeout_s * 1000,   # ms; on timeout the fallback model takes the call (F65)
         stream_usage=True,  # usage + billed cost also arrive when the UI streams a call
         **kwargs,
     )

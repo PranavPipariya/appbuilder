@@ -32,6 +32,8 @@ class ModelSettings(BaseModel):
     max_tokens: int = 8000
     reasoning_effort: Literal["low", "medium", "high"] | None = None
     show_reasoning: bool = False  # stream the reasoning text (the planner shows it live; no extra cost)
+    # A stuck provider call used to hang a build for ~4 min (F65). Past this the call fails over to `fallback`.
+    timeout_s: int = 120
 
 
 def _default_models() -> dict[str, ModelSettings]:
