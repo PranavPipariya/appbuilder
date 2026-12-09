@@ -799,7 +799,14 @@ class Session:
             layers_ok = v is not None and v.static_ok and v.boot_ok and v.hashes_ok and v.stub_scan_ok
             # Same frozen check still failing after the builder changed the app: is the check itself wrong? (F67)
             again = [c for c in failing if c.id in prev_failing]
-            if again and need_build:
+            # Several checks failing with the same symptom is almost always one shared cause in the checks
+            # (a helper, a wrong label), not several app bugs: review them before spending a builder round (F91).
+            sig = lambda c: re.sub(r"[0-9a-f]{6,}|\d+", "#", (c.symptom or "")[:120])
+            same = [c for c in failing if c.id not in prev_failing and sig(c)
+                    and sum(1 for d in failing if sig(d) == sig(c)) >= 2]
+            if same and not again:
+                again = same
+            if again and (need_build or same):
                 from .tester import recheck_stuck_checks
                 self.live.who, self.live.activity = "Reviewer", "is re-checking checks that keep failing"
                 retired = await asyncio.to_thread(recheck_stuck_checks, self.project.harness, self.ledger, again,
