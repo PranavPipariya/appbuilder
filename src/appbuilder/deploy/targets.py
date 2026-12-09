@@ -262,7 +262,9 @@ class VercelTarget:
         return Env(kind="production", url=self._deploy(project, database_url, True), app=project.slug)
 
     def teardown_preview(self, env: Env) -> None:
-        subprocess.run(["vercel", "remove", env.url, "--yes"], capture_output=True, text=True, env=self.env)
+        # CLI 68 refuses `--yes` from agents and waited forever for a confirmation; name the deployment instead (F86).
+        subprocess.run(["vercel", "remove", env.url, "--confirm-name", env.url, "--safe"], capture_output=True, text=True,
+                       env=self.env, timeout=120)
 
     def attach_domain(self, env: Env, domain: str) -> list[str]:
         out = _cli(["vercel", "domains", "add", domain, env.app], env=self.env)
