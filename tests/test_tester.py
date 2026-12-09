@@ -279,3 +279,11 @@ def test_old_signup_helper_in_frozen_checks_is_migrated(tmp_path):
     (spec / "ut-01.spec.ts").write_text(f"async function signUp(page, label) {{\n{OLD_EMAIL_LINE}\n}}")
     assert migrate_helpers(p.harness) == 1
     assert NEW_EMAIL_LINE in (spec / "ut-01.spec.ts").read_text() and migrate_helpers(p.harness) == 0
+
+
+def test_accepted_unchecked_requirement_stops_counting_as_missing(tmp_path):
+    """F69: a requirement the tester can't reach (a streak over several days) kept the gate failing forever."""
+    from appbuilder.checks import accept_unchecked, load_accepted, _statement_key
+    p, led, (add, *_r) = _setup(tmp_path)
+    accept_unchecked(p.harness, led.entries[add])
+    assert load_accepted(p.harness) == {add: _statement_key(led.entries[add])}

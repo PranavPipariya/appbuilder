@@ -743,6 +743,30 @@ class Session:
                     failing = [c for c in failing if c.id not in retired]
             prev_failing = {c.id for c in failing}
             passed = sum(1 for c in (v.checks if v else []) if c.status == "pass")
+            # Only requirements the tester said it can't check from the app are left: that's the user's call,
+            # not another round (F69: the loop re-verified a multi-day streak rule forever).
+            if not failing and layers_ok:
+                from .checks import _load_untestable, accept_unchecked
+                from .verifier import load_latest_run_report
+                rr = load_latest_run_report(self.project.harness)
+                gaps = list(rr.missing_ledger_checks) if rr else []
+                unreachable = _load_untestable(self.project.harness)
+                if gaps and all(g in unreachable for g in gaps):
+                    for gid in gaps:
+                        e = self.ledger.entries.get(gid)
+                        if e is None:
+                            continue
+                        why = next((c for c in e.conflicts if "can't check" in c), "")[:220]
+                        ans = (await self.ask(
+                            f"{gid} {e.title} can't be checked automatically ({why or 'needs more than one session'}). "
+                            "a to accept it as built without an automated check · d to defer it")).strip().lower()
+                        if ans.startswith("d"):
+                            self.ledger.set_status(gid, "deferred", by="user", reason="can't be checked automatically")
+                        else:
+                            accept_unchecked(self.project.harness, e)
+                            self.ledger.resolve_conflicts(gid, "accepted as built without an automated check", by="user")
+                    need_build = False
+                    continue
             # Only requirements without a check yet: nothing for the builder to fix, the tester writes them next run.
             if not failing and layers_ok and rechecks < 3:
                 rechecks += 1

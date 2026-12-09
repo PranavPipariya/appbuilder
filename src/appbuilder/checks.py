@@ -936,6 +936,22 @@ def _load_untestable(harness: Path) -> dict[str, str]:
         return {}
 
 
+def load_accepted(harness: Path) -> dict[str, str]:
+    """Requirements the user accepted as built without an automated check (the tester can't reach them, e.g.
+    "a streak over several calendar days"), keyed to the statement they accepted (F69)."""
+    p = harness / "acceptance" / "accepted_unchecked.json"
+    try:
+        return json.loads(p.read_text()) if p.is_file() else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+def accept_unchecked(harness: Path, entry) -> None:
+    acc = load_accepted(harness)
+    acc[entry.id] = _statement_key(entry)
+    write_json(harness / "acceptance" / "accepted_unchecked.json", acc)
+
+
 class VerificationRunner:
     """Executes the full deterministic verification pipeline against a project's Docker stack."""
 
@@ -1414,6 +1430,10 @@ class VerificationRunner:
         for entry in self.ledger.by_status("approved", "done"):
             if not any(cid in passed_ids for cid in entry.checks):
                 missing_cov.add(entry.id)
+        accepted = load_accepted(self.project.harness)
+        missing_cov = {eid for eid in missing_cov
+                       if not (eid in accepted and eid in self.ledger.entries
+                               and accepted[eid] == _statement_key(self.ledger.entries[eid]))}
 
         git_sha = self.project.head()
         ws_hash = git_workspace_hash(self.project.app)
