@@ -472,7 +472,9 @@ class Session:
         except asyncio.CancelledError:
             self.console.print("[#f5a742]■ planning interrupted; nothing was recorded[/]")
         except Exception as e:
-            self.console.print(f"[#e06c75]✗ planning failed: {type(e).__name__}: {E(REDACTOR.text(str(e))[:500])}[/]")
+            block_msg = self.tracer.provider_block()
+            self.console.print(f"[#e06c75]✗ {E(block_msg)}[/]" if block_msg else
+                               f"[#e06c75]✗ planning failed: {type(e).__name__}: {E(REDACTOR.text(str(e))[:500])}[/]")
             self.tracer.write({"type": "turn_error", "role": "intent", "error": f"{type(e).__name__}: {e}"})
         finally:
             self.live.running = False
@@ -591,7 +593,9 @@ class Session:
         except BudgetExceeded as e:
             self.console.print(f"[#f5a742]■ {e}[/] Raise it with [bold]/settings cap <dollars>[/].")
         except Exception as e:  # never lose the session to one failed turn
-            self.console.print(f"[#e06c75]✗ {type(e).__name__}: {E(REDACTOR.text(str(e))[:600])}[/]")
+            block_msg = self.tracer.provider_block()
+            self.console.print(f"[#e06c75]✗ {E(block_msg)}[/]" if block_msg else
+                               f"[#e06c75]✗ {type(e).__name__}: {E(REDACTOR.text(str(e))[:600])}[/]")
             self.tracer.write({"type": "turn_error", "role": "orchestrator", "error": f"{type(e).__name__}: {e}"})
         finally:
             if completed:

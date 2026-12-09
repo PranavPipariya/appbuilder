@@ -69,6 +69,8 @@ class Tracer:
             self.run_dir.mkdir(parents=True, exist_ok=True)
             with open(self.run_dir / "trace.jsonl", "a") as f:
                 f.write(line + "\n")
+            if event["type"] == "model_call" and event.get("error"):
+                self.last_model_error = str(event["error"])
             if event["type"] == "model_call":
                 with open(self.harness_dir / "cost.jsonl", "a") as f:
                     f.write(line + "\n")
@@ -77,6 +79,22 @@ class Tracer:
                 self._totals[f"usd:{event['role']}"] += event.get("usd") or 0.0
         for fn in self._listeners:
             fn(event)
+
+    last_model_error: str = ""
+
+    def provider_block(self) -> str | None:
+        """A plain-words reason when the model provider refused the calls (budget, credits, key), so the user
+        sees the cause instead of a downstream crash (F73: a $10 OpenRouter workspace budget surfaced as
+        "'NoneType' object has no attribute 'candidates'")."""
+        e = self.last_model_error
+        low = e.lower()
+        if any(k in low for k in ("budget", "credits", "insufficient", "402", "payment", "401", "invalid api key", "unauthorized")):
+            reason = re.split(r"Error: ", e, maxsplit=1)[-1]
+            reason = re.split(r"\s(?:Contact|Limit:|For more)", reason, maxsplit=1)[0].strip()[:240]
+            if not reason.endswith("."):
+                reason += "."
+            return f"OpenRouter refused the model calls: {reason} Raise the limit or add credits at openrouter.ai, then try again."
+        return None
 
     def run_cost(self, role: str | None = None) -> float:
         return self._totals["usd" if role is None else f"usd:{role}"]
