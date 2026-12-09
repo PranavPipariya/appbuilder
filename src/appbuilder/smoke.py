@@ -42,7 +42,7 @@ def run(deploy: bool = False, timeout_min: int = 30, keep: bool = False) -> int:
     pats = [r"What do you want to build", r"Enter for the recommended", r"approve, or change something",
             r"How do you want to work", r"\[y/N\]", r"k to keep trying|a to accept it as built",
             r"Your app is ready|Not done yet|type 'keep going'", r"Live at https?://\S+|deploy · \w+",
-            r"Type a new cap in dollars"]
+            r"Type a new cap in dollars", r"Where should it go live|Custom domain\?"]
     result, deployed, link = "timeout", False, ""
     deadline = time.time() + timeout_min * 60
     while time.time() < deadline:
@@ -78,6 +78,8 @@ def run(deploy: bool = False, timeout_min: int = 30, keep: bool = False) -> int:
             c.sendline("")
             result = "budget cap"
             break
+        elif i == 9:
+            c.sendline("")          # Enter: vercel, no custom domain
     elapsed = time.time() - t0
     c.sendline("/quit"); time.sleep(2); c.close(force=True); log.close()
     cost = 0.0
@@ -99,8 +101,31 @@ def cleanup(name: str) -> None:
     from .workspace import Project
     proj = PROJECTS_ROOT / name
     try:
-        Stack(Project.open(name)).down(volumes=True)
+        project = Project.open(name)
+        Stack(project).down(volumes=True)
     except Exception as e:  # never leave the user with a half-deleted project and no word about it
         print(f"couldn't remove the smoke project's containers ({type(e).__name__}); remove {proj} by hand")
         return
+    _cleanup_cloud(project)
     shutil.rmtree(proj, ignore_errors=True)
+
+
+def _cleanup_cloud(project) -> None:
+    """A --deploy smoke run leaves a Vercel project and a Neon branch named after it: remove both (only ever
+    smoke-* projects, which exist for this test alone)."""
+    import subprocess
+    from .config import clean_env
+    from .deploy.targets import Neon, deploy_secrets
+    if not project.slug.startswith("smoke-") or not (project.harness / "deploy").exists():
+        return
+    subprocess.run(["vercel", "project", "rm", project.slug, "--confirm-name", project.slug], capture_output=True,
+                   text=True, env=clean_env(), timeout=120)
+    try:
+        s = deploy_secrets()
+        if s.get("NEON_API_KEY") and s.get("NEON_PROJECT_ID"):
+            n = Neon(s["NEON_API_KEY"])
+            b = n.find_branch(s["NEON_PROJECT_ID"], f"app-{project.slug}")
+            if b:
+                n.delete_branch(s["NEON_PROJECT_ID"], b["id"])
+    except Exception as e:
+        print(f"couldn't remove the smoke app's database branch app-{project.slug} ({type(e).__name__}); delete it in Neon")
