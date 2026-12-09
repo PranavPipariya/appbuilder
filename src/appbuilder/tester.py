@@ -56,7 +56,7 @@ async function signUp(page, label = "user") {
   // labels like "Validation User" or an email made invalid addresses that sign-up rightly refused (F68)
   const email = `${String(label).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) || "user"}-${id}@example.test`;
   const password = "test-password-123";
-  await page.goto("/sign-up");
+  await page.goto(new URL("/sign-up", process.env.APP_URL || "http://web:3000").toString());   // works in any browser context (F101)
   const name = page.getByLabel(/^\s*(full\s+)?name/i);
   if (await name.count()) await name.first().fill(label + " " + id.slice(-4));
   await (await firstVisible([page.getByLabel(/e-?mail/i), page.locator('input[type="email"]'), page.getByTestId("email-input")])).fill(email);
@@ -70,7 +70,7 @@ async function signUp(page, label = "user") {
   return { email, password };
 }
 async function signIn(page, creds) {
-  await page.goto("/sign-in");
+  await page.goto(new URL("/sign-in", process.env.APP_URL || "http://web:3000").toString());
   await (await firstVisible([page.getByLabel(/e-?mail/i), page.locator('input[type="email"]')])).fill(creds.email);
   await (await firstVisible([page.locator('input[type="password"]'), page.getByLabel(/password/i)])).fill(creds.password);
   await (await firstVisible([page.getByRole("button", { name: /sign ?in|log ?in|continue/i }), page.locator('button[type="submit"]')])).click();
@@ -513,7 +513,7 @@ NEW_EMAIL_LINE = '  // labels like "Validation User" or an email made invalid ad
 
 OLD_PASSWORD_LINE = '  await (await firstVisible([page.locator(\'input[type="password"]\'), page.getByLabel(/password/i), page.getByTestId("password-input")])).fill(password);'
 NEW_PASSWORD_LINE = '  // every password box, so a "Confirm password" field gets the same value (F87)\n  const pws = page.locator(\'input[type="password"]\');\n  const npw = await pws.count();\n  if (npw) { for (let i = 0; i < npw; i++) await pws.nth(i).fill(password); }\n  else await (await firstVisible([page.getByLabel(/password/i), page.getByTestId("password-input")])).fill(password);'
-HELPER_FIXES = [(OLD_EMAIL_LINE, NEW_EMAIL_LINE), (OLD_PASSWORD_LINE, NEW_PASSWORD_LINE)]
+HELPER_FIXES = [(OLD_EMAIL_LINE, NEW_EMAIL_LINE), (OLD_PASSWORD_LINE, NEW_PASSWORD_LINE), ('  await page.goto("/sign-up");', '  await page.goto(new URL("/sign-up", process.env.APP_URL || "http://web:3000").toString());   // works in any browser context (F101)'), ('  await page.goto("/sign-in");', '  await page.goto(new URL("/sign-in", process.env.APP_URL || "http://web:3000").toString());')]
 
 
 def migrate_helpers(harness: Path) -> int:
