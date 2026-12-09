@@ -42,6 +42,7 @@ class GateResult:
     ok: bool
     problems: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)   # the user may deploy anyway (F80)
+    save_first: bool = False   # uncommitted files are exactly what was verified: commit them, then deploy (F92)
 
 
 def predeploy_gate(project: Project, report: RunReport | None) -> GateResult:
@@ -52,7 +53,11 @@ def predeploy_gate(project: Project, report: RunReport | None) -> GateResult:
     warnings: list[str] = []
     head = project.head()
     dirty = project.dirty_files()
-    if dirty:
+    save_first = False
+    if dirty and report is not None:
+        from ..guards import git_workspace_hash
+        save_first = report.workspace_hash == git_workspace_hash(project.app)   # F92: same files as verified
+    if dirty and not save_first:
         # F88: an interrupted build leaves unverified, uncommitted code; deploying it would ship what was never checked.
         problems.append(f"the last build didn't finish ({len(dirty)} uncommitted file(s)): type 'keep going' to finish "
                         "and verify it before deploying")
@@ -65,7 +70,7 @@ def predeploy_gate(project: Project, report: RunReport | None) -> GateResult:
     if report is None:
         problems.append("no verification run yet: build and verify first")
     else:
-        if report.git_sha != head:
+        if report.git_sha != head and not save_first:
             problems.append(f"the latest verification ran at {report.git_sha[:8]}, but HEAD is {head[:8]}: verify again")
         if not (report.static_ok and report.boot_ok and report.hashes_ok):
             problems.append("the production build, boot or check integrity failed at the last verification: fix that first")
@@ -103,7 +108,10 @@ def predeploy_gate(project: Project, report: RunReport | None) -> GateResult:
             if pat.search(text) and "example" not in pat.pattern:
                 problems.append(f"secret scan: {f} contains something shaped like a secret ({pat.pattern[:24]}…)")
                 break
-    return GateResult(ok=not problems, problems=problems, warnings=warnings)
+    if save_first and not problems:
+        warnings.insert(0, f"the last build was interrupted before it was saved; its {len(dirty)} file(s) are exactly "
+                           "what passed verification, so they'll be saved as a turn first")
+    return GateResult(ok=not problems, problems=problems, warnings=warnings, save_first=save_first)
 
 
 def run_migrations(stack: Stack, database_url: str) -> str:
@@ -240,6 +248,9 @@ class DeployFlow:
             self.say("◐ not everything is proven yet:\n" + "\n".join(f"  • {w}" for w in gate.warnings))
             if not (await self.ask("Deploy anyway? The build and boot passed; the items above aren't proven. [y/N]")).strip().lower().startswith("y"):
                 return DeployOutcome(False, "gate", "Not deployed: finish verification first (type 'keep going'), or /deploy and answer y.")
+        if gate.save_first:
+            sha_saved = await asyncio.to_thread(self.project.commit_turn, "interrupted build, saved for deploy (verified files)")
+            self.say(f"✓ saved the interrupted build as a commit ({(sha_saved or '')[:8]})")
         sha = self.project.head()
         j = self.journal
 
@@ -336,6 +347,9 @@ class DeployFlow:
             self.say("◐ not everything is proven yet:\n" + "\n".join(f"  • {w}" for w in gate.warnings))
             if not (await self.ask("Deploy anyway? The build and boot passed; the items above aren't proven. [y/N]")).strip().lower().startswith("y"):
                 return DeployOutcome(False, "gate", "Not deployed: finish verification first (type 'keep going'), or /deploy and answer y.")
+        if gate.save_first:
+            sha_saved = await asyncio.to_thread(self.project.commit_turn, "interrupted build, saved for deploy (verified files)")
+            self.say(f"✓ saved the interrupted build as a commit ({(sha_saved or '')[:8]})")
         sha, j = self.project.head(), self.journal
         self.say("✓ pre-deploy gate: verified at HEAD, security checks green, no committed secrets; migrations already "
                  "ran clean on a fresh database during verification")

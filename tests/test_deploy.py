@@ -245,3 +245,14 @@ def test_gate_refuses_an_unfinished_build_and_ignores_retired_checks(tmp_path):
     assert not any("negative authorization check is failing" in x for x in g.problems)
     (p.app / "src" / "half.ts").write_text("export {}\n")
     assert any("didn't finish" in x for x in predeploy_gate(p, r).problems)
+
+
+def test_interrupted_build_that_matches_what_was_verified_is_saved_not_refused(tmp_path):
+    """F92: Esc left 20 uncommitted files that were exactly what passed the clean build."""
+    from appbuilder.guards import git_workspace_hash
+    p, led = _project(tmp_path)
+    (p.app / "src" / "done.ts").write_text("export const x = 1\n")
+    r = _report(p)
+    r.workspace_hash = git_workspace_hash(p.app)
+    g = predeploy_gate(p, r)
+    assert g.ok and g.save_first and "interrupted" in g.warnings[0]
