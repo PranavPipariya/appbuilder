@@ -248,6 +248,17 @@ def _outcome(runs: list[dict]) -> tuple[str, str]:
     return "pass", ""
 
 
+def fallback_results(group: list, probes: dict, tag: str) -> list[RequirementResult]:
+    """When a tester agent can't hand in its report (it ran out of time or calls), the harness picks, per
+    requirement, its most recent reproducible check from this group. Nothing finished is thrown away (F56)."""
+    out = []
+    for e in group:
+        mine = [p for pid, p in probes.items() if p.requirement_id == e.id and pid.startswith(f"T{tag}") and p.outcome != "flaky"]
+        if mine:
+            out.append(RequirementResult(requirement_id=e.id, probe_id=mine[-1].id))
+    return out
+
+
 def split_groups(items: list, size: int = 5, max_groups: int = 4) -> list[list]:
     """Even groups of about `size`, at most `max_groups`, order kept."""
     if not items:
@@ -344,8 +355,14 @@ def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, 
         from .skills import guidance
         know_how = guidance(" ".join(f"{e.title} {e.statement}" for e in group), "tester", "testing")
         content = json.dumps(brief) + (f"\n\nHow to test apps like this (skills):\n{know_how}" if know_how else "")
-        report: TesterReport = agent.invoke({"messages": [{"role": "user", "content": content}]},
-                                            {"recursion_limit": 12 * budget + 60})["structured_response"]
+        try:
+            report = agent.invoke({"messages": [{"role": "user", "content": content}]},
+                                  {"recursion_limit": 12 * budget + 60}).get("structured_response")
+        except Exception as e:  # never lose finished checks because the agent fell over at the end
+            tracer.write({"type": "tester_error", "role": "tester", "group": tag, "error": f"{type(e).__name__}: {str(e)[:300]}"})
+            report = None
+        if report is None or not getattr(report, "results", None):
+            return fallback_results(group, probes, tag)
         return report.results
 
     groups = split_groups(requirements, group_size, max_groups)

@@ -209,3 +209,16 @@ def test_tester_stops_at_its_time_limit_and_keeps_nothing_half_done(tmp_path):
     out = run_spec_tester(SimpleNamespace(project=p), led, [led.entries[add]], env={"APP_URL": BASE_URL}, settings=Settings(),
                           tracer=Tracer(harness_dir=p.harness), model=model, runner=_fake_runner(calls), time_limit_s=0)
     assert calls == [] and out.frozen == [] and out.unreported == [add]   # nothing ran after time's up; retried next run
+
+
+def test_checks_survive_a_tester_that_never_hands_in_its_report(tmp_path):
+    """F56: one group's missing report used to crash the step and throw away every group's checks."""
+    p, led, (add, private, *_r) = _setup(tmp_path)
+    model = ScriptedModel(script=[
+        ai("", call("try_check", requirement_id=add, expectation="listed after reload", body="// ok")),
+        ai("", call("try_check", requirement_id=private, expectation="other user sees nothing", body="// ok", negative=True)),
+        ai("I ran out of time."),                                   # no TesterReport at all
+    ])
+    out = run_spec_tester(SimpleNamespace(project=p), led, [led.entries[add], led.entries[private]], env={"APP_URL": BASE_URL},
+                          settings=Settings(), tracer=Tracer(harness_dir=p.harness), model=model, runner=_fake_runner([]))
+    assert {f["requirement_id"] for f in out.frozen} == {add, private}
