@@ -696,7 +696,8 @@ class Session:
                      "good-looking app. Start writing right away. Make sure typecheck, lint and the dev server are clean, "
                      "then stop with a two-line summary. Don't write tests: a tester checks the app after you.")
         else:
-            brief = (f"The user asked: {text}\n\nMake that change (only that), keep typecheck/lint/boot clean, then stop "
+            brief = (f"The user asked: {text}\n\nMake that change (only that; keep existing visible text, labels and test "
+                     "ids as they are unless the change is about them), keep typecheck/lint/boot clean, then stop "
                      "with a two-line summary. Don't write tests: the app is verified automatically after you.")
         rounds, best, stale, limit, rechecks = 0, -1, 0, self.MAX_ROUNDS, 0
         need_build = True
@@ -735,7 +736,8 @@ class Session:
                 self.builder_boost.activate("the user asked to keep trying")
                 limit, stale = rounds + 3, 0
             brief = ("Verification failed. Fix the APP so these pass (the checks are right unless the report says a check "
-                     "was judged wrong). Don't write tests, don't install test tools. Read the failing check's symptom, find "
+                     "was judged wrong). Don't write tests, don't install test tools, and don't rename visible text, labels or "
+                     "test ids that passing checks use (F64). Read the failing check's symptom, find "
                      "the cause in the app code, fix it, keep typecheck/lint/boot clean, then stop with a two-line summary.\n\n"
                      + report[:6000])
 

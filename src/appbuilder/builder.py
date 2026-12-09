@@ -84,6 +84,9 @@ under `/app/`.
      await getSession(); if (!session) redirect("/sign-in");` — inside `<Suspense>` per the Cache
      Components rule below. Don't search `node_modules` docs for this.
 5. **UI, accessibility & security conventions:**
+   - **Never rename working UI.** Once the app has been verified, visible text, button names, labels and
+     test ids that already exist are what the checks use: keep them exactly, even if a contract or your own
+     taste suggests another name. Only add new ones, or change one a failing check names.
    - If `/acceptance/contract.json` exists, match its routes, accessible names and `data-testid`
      values exactly. Copy every test id verbatim from the contract; never build a
      test id from data (e.g. `section-${status}` turns `want_to_read` into `section-want_to_read`
