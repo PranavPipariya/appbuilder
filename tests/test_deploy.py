@@ -184,3 +184,14 @@ def test_vercel_production_link_is_the_public_domain_and_corepack_is_on(monkeypa
     url = targets.VercelTarget({})._deploy(project, "postgres://u:p@ep-x.neon.tech/db", prod=True)
     assert url == "https://habits.vercel.app"                                  # public, not the login-protected one
     assert (["vercel", "env", "add", "ENABLE_EXPERIMENTAL_COREPACK", "production"], "1") in calls
+
+
+def test_gate_accepts_spec_tester_checks_on_privacy_requirements(tmp_path):
+    """F70: the tester links its privacy check as an ordinary check; the gate wanted contract-style negatives."""
+    p, led = _project(tmp_path)
+    i = led.propose(title="Private data", statement="Users only see their own habits", source="stated", by="intent", category="privacy")
+    r = _report(p)
+    r.checks = [CheckResult(id="UT-01", status="pass", ledger_id=i)]
+    assert predeploy_gate(p, r).ok
+    r.checks = [CheckResult(id="UT-01", status="pass", ledger_id=None)]
+    assert any("security" in x for x in predeploy_gate(p, r).problems)

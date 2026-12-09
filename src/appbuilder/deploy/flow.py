@@ -53,7 +53,14 @@ def predeploy_gate(project: Project, report: RunReport | None) -> GateResult:
             problems.append(f"the latest verification ran at {report.git_sha[:8]}, but HEAD is {head[:8]}: verify again")
         if not report.overall_ok:
             problems.append("the latest verification did not pass")
-        negatives = [c for c in report.checks if c.kind == "negative"]
+        # Security evidence: negative checks (contract mode) or, in spec-tester mode, the checks proving the
+        # plan's privacy/security requirements (the tester links them as ordinary checks) (F70).
+        try:
+            led = Ledger(project.harness / "intent")
+            guarded = {e.id for e in led.entries.values() if e.category in ("privacy", "security")}
+        except Exception:
+            guarded = set()
+        negatives = [c for c in report.checks if c.kind == "negative" or (c.ledger_id and c.ledger_id in guarded)]
         if not negatives:
             problems.append("security pass: no negative authorization checks exist")
         elif any(c.status != "pass" for c in negatives):
