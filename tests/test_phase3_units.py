@@ -158,3 +158,11 @@ def test_builder_cannot_install_test_tooling():
         assert classify(c).decision == "deny", c
     assert classify("grep -rn playwright src").decision == "allow"
     assert classify("pnpm add zod").decision == "allow"
+
+
+def test_exit_code_reads_deepagents_suffix():
+    """F63: deepagents appends its own line after ours, and every passing typecheck showed as failed."""
+    from appbuilder.trace import exit_code
+    assert exit_code("$ tsc --noEmit\n[exit 0]\n[Command succeeded with exit code 0]") == 0
+    assert exit_code("boom\n[exit 2]\n[Command failed with exit code 2]") == 2
+    assert exit_code("exit 1 · 39 lines (shaped)") == 1

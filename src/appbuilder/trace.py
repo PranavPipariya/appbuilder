@@ -229,7 +229,12 @@ def exit_code(content: str) -> int | None:
     if content.startswith(("Refused:", "Not run:")):
         return 126
     m = _EXIT.search(content.rstrip()) or _EXIT.search(content[:200])
-    return int(m.group(1) or m.group(2)) if m else None
+    if m:
+        return int(m.group(1) or m.group(2))
+    # deepagents appends "[Command succeeded with exit code N]" after our "[exit N]" (F63: every passing
+    # typecheck showed as "failed · fixing")
+    tail = re.findall(r"\[exit (-?\d+)\]|exit code (-?\d+)\]", content[-400:])
+    return int(tail[-1][0] or tail[-1][1]) if tail else None
 
 
 def _clip(obj: Any, limit: int = 2000) -> Any:
