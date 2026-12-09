@@ -66,3 +66,17 @@ def test_catch_all_routes_are_writable_but_traversal_is_not(tmp_path):
     for bad in ("/src/../../etc/passwd", "/../outside", "/src/app/../../../x"):
         with pytest.raises(ValueError):
             sb._resolve_path(bad)
+
+
+def test_migrations_that_a_fresh_database_never_gets_are_caught(tmp_path):
+    import json as _j
+    from appbuilder.checks import schema_drift, unregistered_migrations
+    (tmp_path / "drizzle" / "meta").mkdir(parents=True)
+    (tmp_path / "src" / "db").mkdir(parents=True)
+    (tmp_path / "drizzle" / "0000_init.sql").write_text("create table note ();")
+    (tmp_path / "drizzle" / "0001_habits.sql").write_text("create table habit ();")       # hand-written, unregistered
+    (tmp_path / "drizzle" / "meta" / "_journal.json").write_text(_j.dumps({"entries": [{"tag": "0000_init"}]}))
+    (tmp_path / "src" / "db" / "schema.ts").write_text('export const habit = pgTable("habit", {});\nexport const note = pgTable(\'note\', {});')
+    assert unregistered_migrations(tmp_path) == ["drizzle/0001_habits.sql is not in the migration journal, so a fresh database never runs it"]
+    assert schema_drift(tmp_path, {"note"}) == ['table "habit" is in the schema but no migration creates it']
+    assert schema_drift(tmp_path, {"note", "habit"}) == []

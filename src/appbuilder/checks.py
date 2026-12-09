@@ -838,6 +838,32 @@ def parse_playwright_report(
 
 # ------------------------------------------------------------------ VerificationRunner
 
+_PGTABLE_RE = re.compile(r"""\bpgTable\(\s*["'`]([A-Za-z_][\w]*)["'`]""")
+
+
+def unregistered_migrations(app_dir: Path) -> list[str]:
+    """SQL files drizzle-kit will never apply because they aren't in meta/_journal.json."""
+    drizzle = app_dir / "drizzle"
+    journal = drizzle / "meta" / "_journal.json"
+    if not journal.is_file():
+        return []
+    try:
+        tags = {e.get("tag") for e in json.loads(journal.read_text()).get("entries", [])}
+    except (json.JSONDecodeError, OSError):
+        return ["drizzle/meta/_journal.json is not valid JSON"]
+    return [f"drizzle/{f.name} is not in the migration journal, so a fresh database never runs it"
+            for f in sorted(drizzle.glob("*.sql")) if f.stem not in tags]
+
+
+def schema_drift(app_dir: Path, tables_after_fresh_migrate: set[str]) -> list[str]:
+    """Tables declared in src/db/*.ts that a fresh `db:migrate` doesn't create."""
+    declared: set[str] = set()
+    for f in (app_dir / "src" / "db").glob("*.ts"):
+        declared |= set(_PGTABLE_RE.findall(f.read_text(errors="replace")))
+    missing = sorted(declared - tables_after_fresh_migrate)
+    return [f"table \"{t}\" is in the schema but no migration creates it" for t in missing]
+
+
 def retire_checks(harness_dir: Path, check_ids: list[str]) -> list[str]:
     """Remove the spec files of tester checks that were detached from a corrected requirement, so the
     suite stops testing the old wording; re-freeze the manifest. Hand-authored AC files are shared
@@ -1011,6 +1037,10 @@ class VerificationRunner:
         web_c = self.stack.container("web")
         scratch_db = f"app_mig_{uuid.uuid4().hex[:8]}"
         chunks: list[str] = []
+        drift: list[str] = []
+        unregistered = unregistered_migrations(self.project.app)
+        if unregistered:
+            chunks.append("$ migration journal: " + "; ".join(unregistered))
 
         # 1. drizzle-kit check (verifies journal & snapshots)
         chk = _run(
@@ -1035,6 +1065,12 @@ class VerificationRunner:
             )
             dry_code = dry.returncode
             chunks.append(f"$ pnpm db:migrate [scratch {scratch_db}] (exit {dry.returncode})\n{dry.stdout}{dry.stderr}")
+            if dry_code == 0:
+                tables = _run(["docker", "exec", db_c, "psql", "-U", "app", "-d", scratch_db, "-Atc",
+                               "select table_name from information_schema.tables where table_schema = 'public'"],
+                              check=False, timeout=30)
+                drift = schema_drift(self.project.app, set((tables.stdout or "").split()))
+                chunks.append("$ schema vs fresh migration: " + ("; ".join(drift) if drift else "every declared table exists"))
         finally:
             _run(
                 ["docker", "exec", db_c, "psql", "-U", "app", "-d", "postgres", "-c", f'DROP DATABASE IF EXISTS "{scratch_db}" WITH (FORCE);'],
@@ -1048,6 +1084,12 @@ class VerificationRunner:
 
         raw = REDACTOR.text("\n\n".join(chunks))
         log_file.write_text(raw)
+        if unregistered or drift:
+            # The dev database can have tables a fresh database never gets (hand-written SQL, push): the app
+            # works in dev and 500s in production. Fail here, in seconds, with the fix (F54).
+            what = (unregistered + drift)[0]
+            return LayerResult(ok=False, summary=f"{what}. Change src/db/schema.ts and run `pnpm db:generate` "
+                               "then `pnpm db:migrate`; never hand-write migration SQL"[:280], log_path=log_ref)
         ok = chk.returncode == 0 and dry_code == 0 and live.returncode == 0
         if ok:
             return LayerResult(ok=True, summary="drizzle-kit check + scratch dry-run + live migrate clean", log_path=log_ref)
