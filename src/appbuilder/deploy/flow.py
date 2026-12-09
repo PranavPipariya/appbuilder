@@ -238,21 +238,29 @@ class DeployFlow:
                                      else (lambda: neon.create_project(self.project.slug)))
         await asyncio.to_thread(j.run, f"provision:{target.name}", "provision", {}, lambda: target.provision(self.project))
 
-        dry = await asyncio.to_thread(j.run, f"neon:dry:{sha}", "create_branch", {"name": f"migrate-{sha[:7]}"},
-                                      lambda: neon.create_branch(db["project_id"], f"migrate-{sha[:7]}", db["branch_id"]))
+        # Throwaway resources (dry-run branch, preview branch, preview deploy) are per attempt: after a failed
+        # attempt they were deleted, so replaying them as "done" would point at nothing (F84).
+        live = j.latest().get(f"prod:{target.name}:{sha}")
+        if live is not None and live.status in ("done", "reconciled") and live.result:
+            prod = Env(**live.result)   # this commit is already in production: nothing to redo
+            return DeployOutcome(True, "production", f"Already live at {prod.url} (this commit was deployed before)", production=prod)
+        tries = sum(1 for k, e in j.latest().items() if k.startswith(f"neon:dry-del:{sha}") and e.status == "done")
+        tag, nm = (sha, sha[:7]) if tries == 0 else (f"{sha}#{tries + 1}", f"{sha[:7]}-{tries + 1}")
+        dry = await asyncio.to_thread(j.run, f"neon:dry:{tag}", "create_branch", {"name": f"migrate-{nm}"},
+                                      lambda: neon.create_branch(db["project_id"], f"migrate-{nm}", db["branch_id"]))
         try:
             await asyncio.to_thread(self.migrate_fn, self.stack, dry["uri"])
         except DeployError as e:
             return DeployOutcome(False, "migration dry-run", str(e))
         finally:
-            await asyncio.to_thread(j.run, f"neon:dry-del:{sha}", "delete_branch", {"branch": dry["branch_id"]},
+            await asyncio.to_thread(j.run, f"neon:dry-del:{tag}", "delete_branch", {"branch": dry["branch_id"]},
                                     lambda: neon.delete_branch(db["project_id"], dry["branch_id"]))
         self.say("✓ pre-deploy gate: verified at HEAD, security checks green, no committed secrets, migration dry-run ok")
 
-        pv_db = await asyncio.to_thread(j.run, f"neon:preview:{sha}", "create_branch", {"name": f"preview-{sha[:7]}"},
-                                        lambda: neon.create_branch(db["project_id"], f"preview-{sha[:7]}", db["branch_id"]))
+        pv_db = await asyncio.to_thread(j.run, f"neon:preview:{tag}", "create_branch", {"name": f"preview-{nm}"},
+                                        lambda: neon.create_branch(db["project_id"], f"preview-{nm}", db["branch_id"]))
         await asyncio.to_thread(self.migrate_fn, self.stack, pv_db["uri"])
-        preview_key = f"preview:{target.name}:{sha}"
+        preview_key = f"preview:{target.name}:{tag}"
         pv = await asyncio.to_thread(j.run, preview_key, "deploy_preview", {"sha": sha},
                                      lambda: target.deploy_preview(self.project, sha, pv_db["uri"]).__dict__)
         preview = Env(**pv)

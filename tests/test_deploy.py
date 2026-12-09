@@ -111,6 +111,17 @@ def test_declined_approval_tears_down_preview(tmp_path):
     assert not any(c[0] == "production" for c in t.calls if isinstance(c, tuple))
 
 
+def test_retry_after_a_torn_down_preview_makes_fresh_ones(tmp_path):
+    """F84: a retry at the same commit replayed the deleted branches and preview as "done"."""
+    p, led = _project(tmp_path)
+    t, n = FakeTarget(), FakeNeon()
+    asyncio.run(_flow(p, led, ["vercel", "", "n"], target=t, neon=n, report=_report(p))[0].run())
+    t.calls.clear()
+    out = asyncio.run(_flow(p, led, ["y"], target=t, neon=n, report=_report(p))[0].run())
+    assert out.ok and [c if isinstance(c, str) else c[0] for c in t.calls][:2] == ["preview", "production"]
+    assert ("delete", f"preview-{p.head()[:7]}-2") in n.calls
+
+
 def test_crash_mid_production_is_never_retried_blindly(tmp_path):
     p, led = _project(tmp_path)
     j = Journal(p.harness / "deploy" / "journal.jsonl")
