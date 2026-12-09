@@ -12,6 +12,7 @@ from collections import deque
 from typing import Any
 
 from langgraph.errors import GraphRecursionError
+from .guards import git_workspace_hash
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.types import Command
@@ -699,12 +700,26 @@ class Session:
             brief = (f"The user asked: {text}\n\nMake that change (only that; keep existing visible text, labels and test "
                      "ids as they are unless the change is about them), keep typecheck/lint/boot clean, then stop "
                      "with a two-line summary. Don't write tests: the app is verified automatically after you.")
+            lv = self.latest_verdict
+            if lv is not None and lv.overall != "pass":
+                fails = [f"{c.id}: {c.title[:90]} — {(c.symptom or '')[:300]}" for c in lv.checks if c.status != "pass"][:8]
+                if fails:
+                    brief += ("\n\nThese checks failed at the last verification; fix their causes in the app too:\n- "
+                              + "\n- ".join(fails))
         rounds, best, stale, limit, rechecks = 0, -1, 0, self.MAX_ROUNDS, 0
         need_build = True
         while True:
             rounds += 1
             if need_build:
-                await self._run_builder(brief, f"turn{turn}-build{rounds}-{self.tracer.run_id}")
+                thread = f"turn{turn}-build{rounds}-{self.tracer.run_id}"
+                before = await asyncio.to_thread(git_workspace_hash, self.project.app)
+                await self._run_builder(brief, thread)
+                if rounds > 1:
+                    if await asyncio.to_thread(git_workspace_hash, self.project.app) == before:
+                        # It stopped mid-thought without changing anything (F66): one push, same conversation.
+                        self.tracer.write({"type": "pipeline_nudge", "role": "harness", "reason": "no change"})
+                        await self._run_builder("You stopped without changing any file, so the failures above still "
+                                                "fail. Make the fix now: edit the app code, then stop.", thread)
             report = await self._run_verifier()
             v = self.latest_verdict
             if v is not None and v.overall == "pass":

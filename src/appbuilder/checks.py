@@ -800,6 +800,12 @@ def parse_playwright_report(
                 if status in ("fail", "error"):
                     err = last.get("error") or ((last.get("errors") or [None])[0])
                     symptom = _clean_symptom(err)
+                    # A timeout's own message says only "Test timeout of 90000ms exceeded"; the element it was
+                    # waiting for is in the other errors' call logs. The builder needs that line (F66).
+                    waits = [m.group(0) for e in (last.get("errors") or []) for m in
+                             [re.search(r"waiting for [^\n]{0,160}", _strip_ansi(str((e or {}).get("message") or "")))] if m]
+                    if waits and waits[0] not in symptom:
+                        symptom = REDACTOR.text(f"{symptom} | {waits[0]}")[:480]
 
                 evidence_path: str | None = None
                 attachments = last.get("attachments") or []
