@@ -242,8 +242,16 @@ class DeployFlow:
         # attempt they were deleted, so replaying them as "done" would point at nothing (F84).
         live = j.latest().get(f"prod:{target.name}:{sha}")
         if live is not None and live.status in ("done", "reconciled") and live.result:
-            prod = Env(**live.result)   # this commit is already in production: nothing to redo
-            return DeployOutcome(True, "production", f"Already live at {prod.url} (this commit was deployed before)", production=prod)
+            prod = Env(**live.result)   # this commit is already in production: nothing to redeploy
+            if target.name == "vercel":
+                from .targets import is_public
+                if not await asyncio.to_thread(is_public, prod.url):   # recorded before F85: find the public link
+                    prod.url = await asyncio.to_thread(target.public_url, prod.url)
+            ok, summary = await asyncio.to_thread(self.smoke_fn, self.stack, prod.url)
+            await asyncio.to_thread(self.cleanup_fn, db["uri"])
+            self.say(f"{'✓' if ok else '✗'} production {prod.url} · {summary}")
+            return DeployOutcome(ok, "production", (f"Live at {prod.url}" if ok else
+                                 f"Deployed, but the production smoke test failed: {summary}"), production=prod)
         tries = sum(1 for k, e in j.latest().items() if k.startswith(f"neon:dry-del:{sha}") and e.status == "done")
         tag, nm = (sha, sha[:7]) if tries == 0 else (f"{sha}#{tries + 1}", f"{sha[:7]}-{tries + 1}")
         dry = await asyncio.to_thread(j.run, f"neon:dry:{tag}", "create_branch", {"name": f"migrate-{nm}"},

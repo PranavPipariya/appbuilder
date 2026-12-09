@@ -166,7 +166,9 @@ def is_public(url: str) -> bool:
         return False
     if "Vercel Authentication" in body or "vercel.com/sso" in loc or "_vercel_sso" in loc or code in (401, 403):
         return False
-    return code < 500
+    # Anything else is reachable by the public. A 5xx here is the app's health (the smoke test's job), not a
+    # login wall; treating it as "not public" picked the protected team URL over the real one (F85).
+    return True
 
 
 VERCEL_MIN = (47, 2, 2)
@@ -234,7 +236,7 @@ class VercelTarget:
         deployment = urls[-1]
         return self.public_url(deployment) if prod else deployment
 
-    def public_url(self, deployment: str, wait_s: int = 45) -> str:
+    def public_url(self, deployment: str, wait_s: int = 90) -> str:
         """The production domain anyone can open, not a URL behind Vercel's login. The team-scoped alias
         (`<app>-<team>-projects.vercel.app`) is protected, and the public one (`<app>-xx.vercel.app`) can appear
         a few seconds after the deploy returns, so look until a public alias answers (F72)."""
