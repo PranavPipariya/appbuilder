@@ -23,6 +23,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from .builder import build_builder_subagent
 from .checks import VerificationRunner
 from .config import Profile, Settings
+from .guards import LoopGuard, git_workspace_hash
 from .ledger import Ledger, LedgerInjection, ledger_tools
 from .models import role_stack
 from .stack import Stack
@@ -314,7 +315,10 @@ async def build_orchestrator(
     ]
     subagents = ([builder_bundle.spec, verifier_bundle.verify_spec] if settings.check_mode == "spec_tester"
                  else [builder_bundle.spec, verifier_bundle.author_spec, verifier_bundle.verify_spec])
-    orch_mw: list[AgentMiddleware] = [OnlyOurSubagents({sa["name"] for sa in subagents}),
+    # The orchestrator loops too (F61: 100+ identical `glob` calls to the 500-step recursion limit, turn lost).
+    orch_loop = LoopGuard(workspace_hash=lambda: f"{git_workspace_hash(project.app)}:{ledger.version}",
+                          exempt={"services_status", "services_logs", "service_logs", "preview_url", "ledger_view", "write_todos"})
+    orch_mw: list[AgentMiddleware] = [OnlyOurSubagents({sa["name"] for sa in subagents}), orch_loop,
                                       steering, *([] if settings.off("ledger_injection") else [ledger_inj])]
     if settings.check_mode == "spec_tester" and isinstance(verifier_bundle.runner, VerificationRunner):
         orch_mw.append(BuildFirst(project))   # stand-in runners in unit tests never build anything

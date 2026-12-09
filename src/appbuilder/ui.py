@@ -11,6 +11,7 @@ import time
 from collections import deque
 from typing import Any
 
+from langgraph.errors import GraphRecursionError
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.types import Command
@@ -550,11 +551,25 @@ class Session:
                 self.console.print(Text.from_markup(
                     f"  [bold {ACCENT}]◆ watch it come together[/]  [bold #5c9cf5]http://localhost:{self.project.meta['port']}[/]"
                     "  [dim]updates live as it's built; I'll tell you when it's checked[/]"))
+        nudges = 0
         try:
             while True:
-                await self._stream(payload)
+                try:
+                    await self._stream(payload)
+                except GraphRecursionError:
+                    if nudges >= 2:
+                        raise
+                    nudges += 1
+                    payload = self._recover("it looped to the step limit")
+                    continue
                 state = await self.agent.aget_state(THREAD)
                 if not state.interrupts:
+                    msgs = state.values.get("messages", [])
+                    last = str(getattr(msgs[-1], "content", "")) if msgs else ""
+                    if last.startswith("STUCK:") and nudges < 2:
+                        nudges += 1
+                        payload = self._recover("it got stuck repeating itself")
+                        continue
                     completed = True
                     break
                 payload = await self._handle_interrupts(state.interrupts)
@@ -613,6 +628,24 @@ class Session:
                 )
             self.console.print(Text.from_markup(f"[dim]  ${spent:.4f} this turn · {time.time() - self.run_started:.0f}s[/]"))
             self.activity = "idle"
+
+    def _recover(self, why: str) -> dict:
+        """The coordinator went off track (a loop, a stuck stop): the harness, not the user, puts it back on the
+        build → verify path with the concrete failures (F61)."""
+        self.tracer.write({"type": "auto_continue", "role": "harness", "reason": why})
+        self.console.print(Text.from_markup(f"  [#f5a742]↻[/] [dim]the coordinator {why}; putting it back on track[/]"))
+        v = self.latest_verdict if self._turn_verdicts else None
+        if v is not None and v.overall != "pass":
+            fails = [f"{c.id}{f' [{c.ledger_id}]' if c.ledger_id else ''}: {c.title[:90]} — {(c.symptom or '')[:160]}"
+                     for c in v.checks if c.status != "pass"][:8]
+            msg = ("HARNESS: you were looping, so the harness stopped you. Don't search or read files yourself. Next, "
+                   "call `builder` with these failures to fix:\n- " + "\n- ".join(fails or ["see the last verification"]) +
+                   "\nThen call `verifier`. Requirements with no check yet are covered by the verifier's tester; "
+                   "nobody writes tests.")
+        else:
+            msg = ("HARNESS: you were looping, so the harness stopped you. Don't search or read files yourself. Next, "
+                   "call `verifier` to check the app; if it fails, call `builder` with the failures, then `verifier` again.")
+        return {"messages": [HumanMessage(content=msg)]}
 
     def _subagent_for_namespace(self, ns: tuple[str, ...]) -> str | None:
         if not ns:
