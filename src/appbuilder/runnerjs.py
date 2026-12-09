@@ -22,7 +22,8 @@ async function signUp(page) {
   const email = `probe-${run}@example.test`;
   await page.goto("/sign-up");
   await page.getByTestId("email-input").fill(email);
-  await page.getByTestId("password-input").fill("probe-password-123");
+  const pws = page.locator('input[type="password"]');
+  for (let i = 0; i < await pws.count(); i++) await pws.nth(i).fill("probe-password-123");   // incl. "Confirm password" (F87)
   const name = page.getByTestId("name-input");
   if (await name.count()) await name.fill("Probe User");
   await page.getByTestId("sign-up-submit").click();

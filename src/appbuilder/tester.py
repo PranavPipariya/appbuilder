@@ -60,7 +60,11 @@ async function signUp(page, label = "user") {
   const name = page.getByLabel(/^\s*(full\s+)?name/i);
   if (await name.count()) await name.first().fill(label + " " + id.slice(-4));
   await (await firstVisible([page.getByLabel(/e-?mail/i), page.locator('input[type="email"]'), page.getByTestId("email-input")])).fill(email);
-  await (await firstVisible([page.locator('input[type="password"]'), page.getByLabel(/password/i), page.getByTestId("password-input")])).fill(password);
+  // every password box, so a "Confirm password" field gets the same value (F87)
+  const pws = page.locator('input[type="password"]');
+  const npw = await pws.count();
+  if (npw) { for (let i = 0; i < npw; i++) await pws.nth(i).fill(password); }
+  else await (await firstVisible([page.getByLabel(/password/i), page.getByTestId("password-input")])).fill(password);
   await (await firstVisible([page.getByRole("button", { name: /sign ?up|create( an)? account|register|get started/i }), page.locator('button[type="submit"]')])).click();
   await page.waitForURL((u) => !u.pathname.includes("/sign-up"), { timeout: 15000 });
   return { email, password };
@@ -466,6 +470,11 @@ OLD_EMAIL_LINE = '  const email = `${label}-${id}@example.test`;'
 NEW_EMAIL_LINE = '  // labels like "Validation User" or an email made invalid addresses that sign-up rightly refused (F68)\n  const email = `${String(label).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) || "user"}-${id}@example.test`;'
 
 
+OLD_PASSWORD_LINE = '  await (await firstVisible([page.locator(\'input[type="password"]\'), page.getByLabel(/password/i), page.getByTestId("password-input")])).fill(password);'
+NEW_PASSWORD_LINE = '  // every password box, so a "Confirm password" field gets the same value (F87)\n  const pws = page.locator(\'input[type="password"]\');\n  const npw = await pws.count();\n  if (npw) { for (let i = 0; i < npw; i++) await pws.nth(i).fill(password); }\n  else await (await firstVisible([page.getByLabel(/password/i), page.getByTestId("password-input")])).fill(password);'
+HELPER_FIXES = [(OLD_EMAIL_LINE, NEW_EMAIL_LINE), (OLD_PASSWORD_LINE, NEW_PASSWORD_LINE)]
+
+
 def migrate_helpers(harness: Path) -> int:
     """Checks embed the harness helpers when frozen. A helper bug fixed later is the harness's bug, not the
     check's: patch the embedded copy and re-record the hashes (F68). Returns files changed."""
@@ -474,8 +483,12 @@ def migrate_helpers(harness: Path) -> int:
     for d in (harness / "acceptance", harness / "hidden"):
         for f in d.rglob("*.spec.ts") if d.exists() else []:
             t = f.read_text()
-            if OLD_EMAIL_LINE in t:
-                f.write_text(t.replace(OLD_EMAIL_LINE, NEW_EMAIL_LINE))
+            u = t
+            for a, b in HELPER_FIXES:
+                if a in u:
+                    u = u.replace(a, b)
+            if u != t:
+                f.write_text(u)
                 n += 1
     if n:
         record_hashes(harness)

@@ -234,3 +234,14 @@ def test_unfinished_app_can_deploy_after_a_warning_but_a_broken_build_cannot(tmp
     assert g.ok and any("not proven" in w for w in g.warnings)
     r.static_ok = False
     assert not predeploy_gate(p, r).ok
+
+
+def test_gate_refuses_an_unfinished_build_and_ignores_retired_checks(tmp_path):
+    """F88: an interrupted build left 20 uncommitted files; a check retired after the report still blocked."""
+    p, led = _project(tmp_path)
+    r = _report(p)
+    r.checks = [CheckResult(id="UT-03", status="fail", kind="negative")]   # retired: no spec file any more
+    g = predeploy_gate(p, r)
+    assert not any("negative authorization check is failing" in x for x in g.problems)
+    (p.app / "src" / "half.ts").write_text("export {}\n")
+    assert any("didn't finish" in x for x in predeploy_gate(p, r).problems)

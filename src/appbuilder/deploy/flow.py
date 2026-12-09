@@ -51,6 +51,17 @@ def predeploy_gate(project: Project, report: RunReport | None) -> GateResult:
     problems: list[str] = []
     warnings: list[str] = []
     head = project.head()
+    dirty = project.dirty_files()
+    if dirty:
+        # F88: an interrupted build leaves unverified, uncommitted code; deploying it would ship what was never checked.
+        problems.append(f"the last build didn't finish ({len(dirty)} uncommitted file(s)): type 'keep going' to finish "
+                        "and verify it before deploying")
+    if report is not None:
+        # Checks retired after the report (judged wrong, to be rewritten) no longer count against the app (F88).
+        spec = project.harness / "acceptance"
+        alive = {f.stem.split(".")[0].upper() for f in spec.rglob("*.spec.ts")} if spec.exists() else set()
+        report = report.model_copy(update={"checks": [c for c in report.checks
+                                                      if not c.id.startswith("UT-") or c.id in alive]})
     if report is None:
         problems.append("no verification run yet: build and verify first")
     else:
