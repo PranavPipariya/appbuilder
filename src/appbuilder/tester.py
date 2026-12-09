@@ -350,7 +350,7 @@ def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, 
             return runner(stack, PROBE_JS % {"body": body}, env=env, helpers=PROBE_PRELUDE + HELPERS_JS, timeout=150)
 
     looks = itertools.count(1)   # look + explore share one budget (F58: 115 looks in 90 s)
-    look_cap = len(requirements) + 3 * max(1, min(max_groups, -(-len(requirements) // group_size)))  # F76
+    look_cap = max(8, len(requirements) + 3 * max(1, min(max_groups, -(-len(requirements) // group_size))))  # F76, F97: a one-requirement privacy slice got 4 looks
 
     def look(route: str, signed_in: bool = True) -> str:
         """Visible elements of a page: [tag, role, type-or-href, label/text, test id]."""

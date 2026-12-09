@@ -212,9 +212,9 @@ class Session:
         self.live.steering = len(self.steering.pending)
         checks = None
         if self.latest_verdict is not None:
-            rows = [r for r in plan_status(self.ledger, self.latest_verdict.checks) if r[2] != "later"]
+            rows = [r for r in plan_status(self.ledger, self.latest_verdict.checks) if r[2] not in ("later", "built")]
             proven = sum(1 for r in rows if r[2] == "proven")
-            checks = f"plan {proven}/{len(rows)} proven" + (" ✓" if rows and proven == len(rows) else "")
+            checks = f"core {proven}/{len(rows)} proven" + (" ✓" if rows and proven == len(rows) else "")
         preview = f"localhost:{self.project.meta['port']}" if self.supervisor.last_boot and self.supervisor.last_boot.ok else None
         try:
             panel = render_panel(self.live, project=self.project.slug, cost_turn=self.tracer.run_cost(),

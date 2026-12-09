@@ -985,7 +985,7 @@ def test_results_table_checks_command_toolbar_and_commit_sha_link(tmp_path: Path
     save_verdict(p.harness, "r1", v)
     asyncio.run(sess.command("/checks"))
     assert "Checks 1/2" in console.export_text()
-    assert "plan " in str(sess._toolbar().value)
+    assert "core " in str(sess._toolbar().value)
 
     # Verify update_verdict_commit_sha keeps gate passing after turn commit
     (p.app / "src/app/page.tsx").write_text("export default function Home() { return <main>Bookmarks</main>; }\n")

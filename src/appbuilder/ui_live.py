@@ -427,7 +427,9 @@ class Story:
 def plan_status(ledger, checks: list) -> list[tuple[str, str, str, str]]:
     """(id, title, state, note) for every requirement: proven (a linked check passed, none failed), failing,
     untested (no check yet), later (deferred). `checks` are the latest verdict's CheckResults."""
+    from .ledger import core_ids
     by_id = {c.id: c for c in checks}
+    core = set(core_ids(ledger))
     out = []
     for e in ledger.by_status("approved", "done", "deferred"):
         if e.status == "deferred":
@@ -440,29 +442,33 @@ def plan_status(ledger, checks: list) -> list[tuple[str, str, str, str]]:
             out.append((e.id, e.title, "failing", re.sub(r"^(Error: )?EXPECTATION: ", "", note)[:80]))
         elif mine:
             out.append((e.id, e.title, "proven", ""))
-        else:
+        elif e.id in core:
             out.append((e.id, e.title, "untested", ""))
+        else:
+            out.append((e.id, e.title, "built", ""))     # a detail: built along the way, not separately proven (F95)
     return out
 
 
 def plan_line(rows) -> Text:
     """One line after each verification: how much of what you asked for is built and proven."""
-    n = {k: sum(1 for r in rows if r[2] == k) for k in ("proven", "failing", "untested", "later")}
+    n = {k: sum(1 for r in rows if r[2] == k) for k in ("proven", "failing", "untested", "later", "built")}
     asked = n["proven"] + n["failing"] + n["untested"]
     line = Text("  ◆ your plan  ", style=f"bold {ACCENT}")
-    line.append(f"{n['proven']} of {asked} proven", style=OK if n["proven"] == asked and asked else "")
+    line.append(f"{n['proven']} of {asked} core proven", style=OK if n["proven"] == asked and asked else "")
     if n["failing"]:
         line.append(f"  ·  {n['failing']} failing: ", style=BAD)
         line.append(", ".join(r[1] for r in rows if r[2] == "failing")[:90], style=MUTED)
     if n["untested"]:
         line.append(f"  ·  {n['untested']} not checked yet", style=MUTED)
+    if n["built"]:
+        line.append(f"  ·  {n['built']} details built", style=MUTED)
     if n["later"]:
         line.append(f"  ·  {n['later']} for later", style=MUTED)
     return line
 
 
 def plan_checklist(rows) -> Group:
-    marks = {"proven": ("✓", OK), "failing": ("✗", BAD), "untested": ("○", MUTED), "later": ("◌", MUTED)}
+    marks = {"proven": ("✓", OK), "failing": ("✗", BAD), "untested": ("○", MUTED), "later": ("◌", MUTED), "built": ("·", MUTED)}
     lines = []
     for rid, title, state, note in rows:
         m, color = marks[state]
@@ -501,10 +507,12 @@ def finish_card(*, ok: bool, preview: str | None, checks: tuple[int, int] | None
     mins = f"{int(seconds // 60)}m{int(seconds % 60):02d}s"
     head = Text("✓ Your app is ready" if ok else "◐ Not done yet", style=f"bold {OK if ok else WARN}")
     stats = Text()
-    asked = [r for r in (plan_rows or []) if r[2] != "later"]
+    asked = [r for r in (plan_rows or []) if r[2] not in ("later", "built")]
     if asked:
         proven = sum(1 for r in asked if r[2] == "proven")
-        stats.append(f"{proven} of {len(asked)} things you asked for are built and proven", style=OK if ok else WARN)
+        built = sum(1 for r in (plan_rows or []) if r[2] == "built")
+        stats.append(f"{proven} of {len(asked)} core features proven" + (f" · {built} details built" if built else ""),
+                     style=OK if ok else WARN)
         stats.append("  ·  ", style=FAINT)
     elif checks:
         stats.append(f"checks {checks[0]}/{checks[1]}", style=OK if ok else WARN)
