@@ -229,11 +229,30 @@ class VercelTarget:
         for k, v in project.secrets().items():
             self._set_env(project, k, v, target)
         self._check_env(project, target)
-        out = _cli(["vercel", "deploy", "--yes", *(["--prod"] if prod else [])], env=self.env, cwd=project.app)
-        urls = re.findall(r"https://[a-z0-9.-]+\.vercel\.app", out)
-        if not urls:
-            raise DeployError(f"no deployment URL in vercel output: {out[-300:]}")
-        deployment = urls[-1]
+        # Always name the environment: CLI 68 made a *production* deployment of a new project's first
+        # `vercel deploy`, which ran without production settings and answered 500 (F93). Read the deployment
+        # from the JSON, not by scraping URLs (the last URL printed was the production alias).
+        out = _cli(["vercel", "deploy", "--yes", "--environment", target, "--json"], env=self.env, cwd=project.app)
+        deployment = ""
+        m = re.search(r"\{.*\}", out, re.S)
+        if m:
+            try:
+                d = json.loads(m.group(0)).get("deployment") or {}
+                deployment = d.get("url") or ""
+                if d.get("readyState") not in (None, "READY"):
+                    raise DeployError(f"Vercel deployment isn't ready: {d.get('readyState')}")
+                got = d.get("target") or "preview"
+                if got != target:
+                    raise DeployError(f"Vercel made a {got} deployment when {target} was asked for; stopped")
+            except json.JSONDecodeError:
+                deployment = ""
+        if not deployment:
+            urls = re.findall(r"https://[a-z0-9-]+-[a-z0-9]{9}-[a-z0-9-]+\.vercel\.app", out) or re.findall(r"https://[a-z0-9.-]+\.vercel\.app", out)
+            if not urls:
+                raise DeployError(f"no deployment URL in vercel output: {out[-300:]}")
+            deployment = urls[-1]
+        if not deployment.startswith("http"):
+            deployment = "https://" + deployment
         return self.public_url(deployment) if prod else deployment
 
     def public_url(self, deployment: str, wait_s: int = 90) -> str:

@@ -256,3 +256,25 @@ def test_interrupted_build_that_matches_what_was_verified_is_saved_not_refused(t
     r.workspace_hash = git_workspace_hash(p.app)
     g = predeploy_gate(p, r)
     assert g.ok and g.save_first and "interrupted" in g.warnings[0]
+
+
+def test_preview_is_asked_for_by_name_and_a_production_surprise_stops(monkeypatch):
+    """F93: CLI 68 made a production deployment of a new project's first plain `vercel deploy`."""
+    import json as _j
+    import pytest
+    import appbuilder.deploy.targets as targets
+    calls = []
+
+    def fake_cli(args, **k):
+        calls.append(args)
+        if args[:2] == ["vercel", "deploy"]:
+            return "Vercel CLI 68\n" + _j.dumps({"status": "ok", "deployment": {"url": "https://a-abcdefghi-t.vercel.app",
+                                                                             "readyState": "READY", "target": "production"}})
+        if args[:3] == ["vercel", "env", "ls"]:
+            return "\n".join(f" {a[3]}  Hidden  Secret  Preview  1s" for a in calls if a[:3] == ["vercel", "env", "add"])
+        return ""
+    monkeypatch.setattr(targets, "_cli", fake_cli)
+    project = type("P", (), {"app": "/tmp/x", "slug": "s", "secrets": lambda self: {}})()
+    with pytest.raises(targets.DeployError, match="production deployment when preview"):
+        targets.VercelTarget({})._deploy(project, "postgres://u:p@ep-x.neon.tech/db", prod=False)
+    assert ["vercel", "deploy", "--yes", "--environment", "preview", "--json"] in calls
