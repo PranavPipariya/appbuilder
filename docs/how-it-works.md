@@ -94,10 +94,10 @@ All calls go through OpenRouter (`ChatOpenRouter`), per role:
 
 | Role | Model | Fallback | Why |
 |---|---|---|---|
-| builder, orchestrator | **Opus 5** | Sonnet 5 | Reliability over cost (user's call). DeepSeek V4 had 4–5 min calls and stopped mid-thought (F65, F66). |
-| intent (planning) | DeepSeek V4 Flash (reasoning shown live) | V4.1 Flash | Planning already worked well and fast. |
-| tester | Sonnet 5 | Opus 5 | High-volume back-and-forth; ~2× faster than Opus. |
-| verifier, reviewer, explorer, check-review, plan check | Opus 5 | Sonnet 5 | Every judgment that decides something. |
+| builder | **Sonnet 5**, boosts to **Opus 5** after 2 failed verifications (or when you answer `k`) | Opus 5 | Cost: ~40% of Opus per call; Opus only when a build is struggling. |
+| intent (planning), chat answers | DeepSeek V4 Flash | V4.1 Flash | Cheap and fast; the chat model no longer drives the build. |
+| tester, explorer, decision report | Sonnet 5 | Opus 5 | High-volume work. |
+| verifier role: failure review, stuck-check review, plan consistency | **Opus 5** | Sonnet 5 | Every call that decides a verdict. |
 | judge (screenshots) | Gemini 3.6 Flash | Haiku 5.5 | Advisory only. |
 
 Opus/Sonnet **5.5** and Fable 5.2 reject forced `tool_choice`, which structured answers rely on
@@ -111,7 +111,7 @@ ToolError. Every call has a **120 s timeout** (`ModelSettings.timeout_s`); a tim
 the fallback model (F65). `ModelBoost` can swap a role's model mid-run via `request.override`
 (unused by default now that the builder is already on the strongest model).
 
-**Budget**: `$15` per build turn (`budget_cap_usd`); hitting it pauses with "type a new cap".
+**Budget**: `$8` per build turn (`budget_cap_usd`); hitting it pauses with "type a new cap".
 Cost comes from OpenRouter's `cost` (or `upstream_inference_cost` for BYOK routes).
 
 ---

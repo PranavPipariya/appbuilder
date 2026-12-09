@@ -48,25 +48,29 @@ def _default_models() -> dict[str, ModelSettings]:
     # Then (same day, user: "use a more reliable, expensive one"): the builder and coordinator move to Sonnet 5,
     # boosting to Opus 5. DeepSeek V4 Pro had 4-5 minute calls and stopped mid-thought without editing (F65, F66).
     # And then (user: "use a better building model, I don't mind"): Opus 5 builds, Sonnet 5 as fallback.
-    builder_side = ModelSettings(model="anthropic/claude-opus-5", fallback="anthropic/claude-sonnet-5")
+    # Spend less, keep it checked (user, 9 Dec evening): Sonnet 5 builds and boosts to Opus 5 after two failed
+    # verifications; the chat model is Flash (it only answers questions now that the harness runs the loop);
+    # the explorer and the decision report move to Sonnet. Every call that decides a verdict stays on Opus 5.
+    builder_side = ModelSettings(model="anthropic/claude-sonnet-5", fallback="anthropic/claude-opus-5")
+    sonnet = ModelSettings(model="anthropic/claude-sonnet-5", fallback="anthropic/claude-opus-5")
     checker_side = ModelSettings(model="anthropic/claude-opus-5", fallback="anthropic/claude-sonnet-5")
     return {
-        "orchestrator": builder_side,
+        "orchestrator": flash,
         "intent": flash.model_copy(update={"show_reasoning": True, "max_tokens": 16000}),  # reasoning alone hit 6.7k of 8k
         "builder": builder_side.model_copy(update={"max_tokens": 16000}),
         "verifier": checker_side,
         # Writing checks is high-volume back-and-forth: Sonnet 5 (strong, ~2x faster, 40% of Opus's price). Every
         # judgment that decides something (failure review before freezing, verdict, plan check) stays on Opus 5.
         "tester": ModelSettings(model="anthropic/claude-sonnet-5", fallback="anthropic/claude-opus-5"),
-        "explorer": checker_side,
-        "reviewer": checker_side,
+        "explorer": sonnet,
+        "reviewer": sonnet,
         "judge": ModelSettings(model="google/gemini-3.6-flash", fallback="anthropic/claude-haiku-5.5", max_tokens=2000),
     }
 
 
 class Settings(BaseModel):
     models: dict[str, ModelSettings] = Field(default_factory=_default_models)
-    budget_cap_usd: float = 15.0   # per build; checking on Opus costs more than building
+    budget_cap_usd: float = 8.0   # per build; checking on Opus costs more than building
     question_timeout_s: int | None = 60  # None = off; Plan mode never times out
     playwright_workers: int = 2
     ask_before_commands: bool = False  # True = pause for approval on commands outside the allow-list
@@ -75,7 +79,7 @@ class Settings(BaseModel):
     # "contract": the original path, checks written before code from the frozen UI contract.
     check_mode: Literal["spec_tester", "contract"] = "spec_tester"
     # The builder starts cheap; after repeated failed verifications (or a stuck stop) it switches to this.
-    builder_boost_model: str | None = None   # the builder already runs on the strongest model
+    builder_boost_model: str | None = "anthropic/claude-opus-5"
     boost_after_failed_verifications: int = 2
     test_env: bool = True
     llm_verifier: bool = False  # True: the verdict comes from an LLM reading the report (old path); default: from the report  # verify a production build on a fresh database, not the dev server
