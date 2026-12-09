@@ -28,6 +28,8 @@ from pathlib import Path
 from typing import Literal
 
 from langchain.agents import create_agent
+from langchain.agents.middleware import AgentMiddleware, hook_config
+from langchain_core.messages import AIMessage
 from langchain.agents.structured_output import ToolStrategy
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.tools import StructuredTool
@@ -248,6 +250,32 @@ def _outcome(runs: list[dict]) -> tuple[str, str]:
     return "pass", ""
 
 
+class DeadlineStop(AgentMiddleware):
+    """Past the deadline a tester gets `grace` more model calls to hand in its report; then the harness ends it
+    and builds the report from the checks it ran (F57: two groups kept calling tools after "time's up" until
+    LangGraph's recursion limit, burning ~2 minutes)."""
+
+    def __init__(self, time_up, grace: int = 2):
+        super().__init__()
+        self.time_up, self.grace, self.after = time_up, grace, 0
+
+    def _check(self):
+        if not self.time_up():
+            return None
+        self.after += 1
+        if self.after <= self.grace:
+            return None
+        return {"messages": [AIMessage(content="TIME_UP: stopped by the harness; report built from the checks run.")], "jump_to": "end"}
+
+    @hook_config(can_jump_to=["end"])
+    def before_model(self, state, runtime):
+        return self._check()
+
+    @hook_config(can_jump_to=["end"])
+    async def abefore_model(self, state, runtime):
+        return self._check()
+
+
 def fallback_results(group: list, probes: dict, tag: str) -> list[RequirementResult]:
     """When a tester agent can't hand in its report (it ran out of time or calls), the harness picks, per
     requirement, its most recent reproducible check from this group. Nothing finished is thrown away (F56)."""
@@ -347,7 +375,7 @@ def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, 
         tools = [StructuredTool.from_function(look), StructuredTool.from_function(explore), StructuredTool.from_function(try_check)]
         m, mw = role_stack("tester", settings, tracer, model_override=model, trace_role="tester",
                            model_call_limit=5 * budget + 20, tool_call_limit=8 * budget + 30)
-        agent = create_agent(model=m, tools=tools, middleware=mw, system_prompt=TESTER_PROMPT.replace("{budget}", str(budget)),
+        agent = create_agent(model=m, tools=tools, middleware=[DeadlineStop(time_up), *mw], system_prompt=TESTER_PROMPT.replace("{budget}", str(budget)),
                              response_format=ToolStrategy(TesterReport))
         brief = {"app": goal, "pages": pages, "pages_needing_ids": [r for r in dynamic if not r.startswith("/api")],
                  "api_routes": api,

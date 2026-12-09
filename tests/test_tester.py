@@ -1,3 +1,4 @@
+import time
 """The spec-only tester and the clean test environment (no Docker, scripted models)."""
 
 import json
@@ -222,3 +223,17 @@ def test_checks_survive_a_tester_that_never_hands_in_its_report(tmp_path):
     out = run_spec_tester(SimpleNamespace(project=p), led, [led.entries[add], led.entries[private]], env={"APP_URL": BASE_URL},
                           settings=Settings(), tracer=Tracer(harness_dir=p.harness), model=model, runner=_fake_runner([]))
     assert {f["requirement_id"] for f in out.frozen} == {add, private}
+
+
+def test_tester_past_its_deadline_is_stopped_and_keeps_its_checks(tmp_path):
+    """F57: after "time's up" two groups kept calling tools until LangGraph's recursion limit."""
+    p, led, (add, *_r) = _setup(tmp_path)
+    check = lambda: ai("", call("try_check", requirement_id=add, expectation="listed after reload", body="// ok"))
+    model = ScriptedModel(script=[check()] + [ai("", call("look", route="/")) for _ in range(300)])
+    fake = _fake_runner([])
+    slow = lambda *a, **k: (time.sleep(0.03), fake(*a, **k))[1]   # a real look takes seconds, not microseconds
+    out = run_spec_tester(SimpleNamespace(project=p), led, [led.entries[add]], env={"APP_URL": BASE_URL},
+                          settings=Settings(), tracer=Tracer(harness_dir=p.harness), model=model, runner=slow,
+                          time_limit_s=0.4)
+    assert {f["requirement_id"] for f in out.frozen} == {add}
+    assert not [l for l in (p.harness / "runs").rglob("trace.jsonl") for x in l.read_text().splitlines() if "GraphRecursionError" in x]
