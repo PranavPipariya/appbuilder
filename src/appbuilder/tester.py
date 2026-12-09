@@ -383,6 +383,10 @@ def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, 
             """Run a check twice (and its variant twice). Returns its id and whether it passed, failed or was flaky."""
             if requirement_id not in wanted:
                 return f"{requirement_id} is not one of the requirements you were given."
+            if len(expectation.split()) < 3 or re.search(r"(?i)\b(debug\w*|dump\w*)\b", expectation):
+                # F89: a check titled "debug" got frozen. Looking around is what `explore` is for.
+                return ("Not a check: `expectation` must say what a user should see for this requirement. "
+                        "To look around, use `explore`.")
             if time_up():
                 return TIME_UP
             with lock:

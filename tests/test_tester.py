@@ -287,3 +287,14 @@ def test_accepted_unchecked_requirement_stops_counting_as_missing(tmp_path):
     p, led, (add, *_r) = _setup(tmp_path)
     accept_unchecked(p.harness, led.entries[add])
     assert load_accepted(p.harness) == {add: _statement_key(led.entries[add])}
+
+
+def test_debug_probe_is_refused_as_a_check(tmp_path):
+    """F89: a try_check titled "debug" was frozen as a failing check."""
+    p, led, (add, *_r) = _setup(tmp_path)
+    model = ScriptedModel(script=[ai("", call("try_check", requirement_id=add, expectation="debug", body="// APP_BROKEN")),
+                                  ai("", call("try_check", requirement_id=add, expectation="dump the page state", body="// APP_BROKEN")),
+                                  ai("done")])
+    out = run_spec_tester(SimpleNamespace(project=p), led, [led.entries[add]], env={"APP_URL": BASE_URL},
+                          settings=Settings(), tracer=Tracer(harness_dir=p.harness), model=model, runner=_fake_runner([]))
+    assert out.frozen == []
