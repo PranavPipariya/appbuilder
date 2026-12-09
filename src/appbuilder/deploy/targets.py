@@ -160,13 +160,26 @@ class VercelTarget:
     def _deploy(self, project: Project, database_url: str, prod: bool) -> str:
         target = "production" if prod else "preview"
         self._set_env(project, "DATABASE_URL", _pooled(database_url), target)
+        # The template pins pnpm 12 via "packageManager"; Vercel honours it only with Corepack on. Without it,
+        # Vercel picks pnpm 9/10 from lockfileVersion 9.0, which doesn't know pnpm 12's settings (F55).
+        self._set_env(project, "ENABLE_EXPERIMENTAL_COREPACK", "1", target)
         for k, v in project.secrets().items():
             self._set_env(project, k, v, target)
         out = _cli(["vercel", "deploy", "--yes", *(["--prod"] if prod else [])], env=self.env, cwd=project.app)
         urls = re.findall(r"https://[a-z0-9.-]+\.vercel\.app", out)
         if not urls:
             raise DeployError(f"no deployment URL in vercel output: {out[-300:]}")
-        return urls[-1]
+        deployment = urls[-1]
+        return self.public_url(deployment) if prod else deployment
+
+    def public_url(self, deployment: str) -> str:
+        """The production domain (public), not the generated deployment URL (behind Vercel's login by default)."""
+        try:
+            out = _cli(["vercel", "inspect", deployment], env=self.env, timeout=120)
+        except DeployError:
+            return deployment
+        aliases = [u for u in re.findall(r"https://[a-z0-9.-]+\.vercel\.app", out) if u != deployment]
+        return min(aliases, key=len) if aliases else deployment
 
     def deploy_preview(self, project: Project, sha: str, database_url: str) -> Env:
         return Env(kind="preview", url=self._deploy(project, database_url, False), app=project.slug)

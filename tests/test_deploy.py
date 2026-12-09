@@ -164,3 +164,23 @@ def test_pooled_url_is_not_pooled_twice():
     from appbuilder.deploy.targets import _pooled
     assert _pooled("postgres://u:p@ep-cool-1.us-east-2.aws.neon.tech/db") == "postgres://u:p@ep-cool-1-pooler.us-east-2.aws.neon.tech/db"
     assert _pooled("postgres://u:p@ep-cool-1-pooler.us-east-2.aws.neon.tech/db").count("-pooler") == 1
+
+
+def test_vercel_production_link_is_the_public_domain_and_corepack_is_on(monkeypatch):
+    import appbuilder.deploy.targets as targets
+    calls = []
+
+    def fake_cli(args, *, env, input=None, timeout=900, cwd=None):
+        calls.append((args, input))
+        if args[:2] == ["vercel", "deploy"]:
+            return "Production: https://habits-k3j2h1-pranav.vercel.app [12s]\n"
+        if args[:2] == ["vercel", "inspect"]:
+            return ("Aliases\n  ╶ https://habits-pranav.vercel.app\n  ╶ https://habits.vercel.app\n"
+                    "  ╶ https://habits-k3j2h1-pranav.vercel.app\n")
+        return ""
+    monkeypatch.setattr(targets, "_cli", fake_cli)
+    monkeypatch.setattr(targets.subprocess, "run", lambda *a, **k: None)
+    project = type("P", (), {"app": "/tmp/x", "slug": "habits", "secrets": lambda self: {"BETTER_AUTH_SECRET": "s"}})()
+    url = targets.VercelTarget({})._deploy(project, "postgres://u:p@ep-x.neon.tech/db", prod=True)
+    assert url == "https://habits.vercel.app"                                  # public, not the login-protected one
+    assert (["vercel", "env", "add", "ENABLE_EXPERIMENTAL_COREPACK", "production"], "1") in calls
