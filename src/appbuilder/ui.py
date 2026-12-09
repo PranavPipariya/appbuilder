@@ -469,12 +469,13 @@ class Session:
             self.live.running = False
             asked = sum(len(r) for r in result.rounds)
             line = Text("  ")
-            line.append(f"{len(result.draft.candidates)} decisions found", style="bold")
-            line.append(f"  ·  {asked} need your answer  ·  {len(result.choices)} choices I made  ·  "
-                        f"{len(result.folded)} assumptions  ·  {len(result.out_of_scope)} optional extras", style="dim")
+            n_assumed = len(result.draft.assumptions) + len(result.folded)
+            line.append(f"{len(result.draft.stated)} things you asked for", style="bold")
+            line.append(f"  ·  {asked} question{'s' if asked != 1 else ''} for you  ·  {len(result.choices)} decided for you  ·  "
+                        f"{n_assumed} sensible defaults  ·  {len(result.out_of_scope)} optional extras", style="dim")
             self.console.print(line)
             if asked == 0:
-                self.console.print(Text.from_markup("  [dim]Nothing irreversible is unclear, so no questions — review the plan below.[/]"))
+                self.console.print(Text.from_markup("  [dim]Nothing important is unclear, so no questions. Here's the plan.[/]"))
             self.activity = "waiting for you"
             async def checker(card):
                 lv = self.live
@@ -494,7 +495,7 @@ class Session:
                                "approved": len(made.get("approved", [])), "rejected": len(made.get("rejected", [])),
                                "deferred": len(made.get("deferred", []))})
             self.console.print(Text.from_markup(
-                f"[#7fd88f]✓ plan approved[/] · ledger {self.ledger.summary()} · contract frozen at checks time"))
+                f"[#7fd88f]✓ plan approved[/] [dim]· building it now[/]"))
             env_before = compose_env(self.project)
             new_kits = await asyncio.to_thread(enable_kits, self.project, self.ledger, third_party=bool(card.draft.required_keys))
             if new_kits:
@@ -652,7 +653,7 @@ class Session:
                 if sha:
                     await asyncio.to_thread(update_verdict_commit_sha, self.project, self.tracer.run_id, sha)
                     self.latest_verdict = load_latest_verdict(self.project.harness) or self.latest_verdict
-                    self.console.print(Text.from_markup(f"[dim]  committed turn {turn} ({sha[:8]})[/]"))
+                    self.console.print(Text.from_markup(f"[dim]  saved · /undo takes this turn back[/]"))
                     try:
                         self.activity = "reviewing the turn"
                         expansions = self.scope_guard.scope.expansions if self.scope_guard.scope else []
@@ -848,8 +849,8 @@ class Session:
             slices = await make_slices(core, self._slice_model)
             details = len([e for e in self.ledger.by_status("approved", "done")]) - len(core)
             self.console.print(Text.from_markup(
-                f"  [dim]{len(core)} core requirement(s) in {len(slices)} slice(s), each checked as it's built · "
-                f"{details} detail(s) built along the way[/]"))
+                f"  [dim]Building in {len(slices)} step{'s' if len(slices) != 1 else ''}, each one tried like a user would before the next: "
+                f"{E(' → '.join(sl.name for sl in slices))}[/]"))
             out = await run_loop(Deps(), slices, thread=thread)
         else:
             brief = (f"The user asked: {text}\n\nMake that change (only that; keep existing visible text, labels and test "
@@ -866,14 +867,14 @@ class Session:
         if fin is not None and not out.ok:
             bits = []
             if fin.failed:
-                bits.append(f"{len(fin.failed)} check(s) failing: " + ", ".join(f"{c} ({r})" for c, r, _ in fin.failed[:4]))
+                bits.append("not working yet: " + ", ".join(dict.fromkeys(self.ledger.entries[r].title if r in self.ledger.entries else c for c, r, _ in fin.failed[:4])))
             if fin.unproven:
-                bits.append(f"not proven yet: {', '.join(fin.unproven[:6])}")
+                bits.append("not tested yet: " + ", ".join(self.ledger.entries[u].title if u in self.ledger.entries else u for u in fin.unproven[:6]))
             if not fin.layers_ok:
                 bits.append("the production build or boot fails")
             self.console.print(Text.from_markup(
                 "  [#f5a742]◐[/] " + E(" · ".join(bits) or "not everything passed") +
-                "\n  [dim]type 'keep going' to fix these, or /deploy (it will list what isn't proven)[/]"))
+                "\n  [dim]type 'keep going' to fix these · /deploy works anyway (it lists what isn't tested)[/]"))
         await self._note_to_coordinator(text, f"Build finished: {'all checks pass' if out.ok else 'some items open'}; slices {out.slices}.")
 
     async def _slice_model(self, prompt: str) -> list[dict]:
@@ -1244,7 +1245,8 @@ class Session:
             try:
                 reverted_sha, subject, new_head = await asyncio.to_thread(self.project.undo_last_turn)
                 self.supervisor.last_boot = None
-                self.console.print(f"[#7fd88f]✓[/] reverted {reverted_sha[:8]} ({subject}) → now at {new_head[:8]}")
+                what = re.sub(r"^turn \d+: ", "", subject)[:80]
+                self.console.print(f"[#7fd88f]✓[/] undone: {E(what)} [dim](the app is back to how it was before)[/]")
             except RuntimeError as e:
                 self.console.print(f"[#f5a742]{e}[/]")
         elif cmd == "/cost":

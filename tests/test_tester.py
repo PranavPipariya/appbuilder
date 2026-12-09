@@ -298,3 +298,24 @@ def test_debug_probe_is_refused_as_a_check(tmp_path):
     out = run_spec_tester(SimpleNamespace(project=p), led, [led.entries[add]], env={"APP_URL": BASE_URL},
                           settings=Settings(), tracer=Tracer(harness_dir=p.harness), model=model, runner=_fake_runner([]))
     assert out.frozen == []
+
+
+def test_tester_is_forced_to_write_checks_once_looking_is_spent():
+    """F100: a cheap model looked at the same page ten times per slice and never wrote a check."""
+    from types import SimpleNamespace
+    from langchain_core.messages import ToolMessage
+    from appbuilder.tester import ForceChecks
+
+    class Req(SimpleNamespace):
+        def override(self, **k):
+            return Req(**{**self.__dict__, **k})
+    tools = [SimpleNamespace(name=n) for n in ("look", "explore", "try_check", "TesterReport")]
+    told = [ToolMessage(content="Look budget used up: write your checks now", tool_call_id="1")]
+    attempted = set()
+    f = ForceChecks({"I-01", "I-02"}, lambda: attempted, lambda: False)
+    free = Req(messages=[], tools=tools, tool_choice=None)
+    assert f._apply(free) is free                                     # still allowed to look around
+    forced = f._apply(Req(messages=told, tools=tools, tool_choice=None))
+    assert [t.name for t in forced.tools] == ["try_check"] and forced.tool_choice == "any"
+    attempted.update({"I-01", "I-02"})
+    assert f._apply(Req(messages=told, tools=tools, tool_choice=None)).tools == tools   # all tried: may report

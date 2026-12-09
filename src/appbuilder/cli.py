@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import sys
 
 from prompt_toolkit import PromptSession
@@ -71,6 +72,7 @@ async def _amain(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    os.environ.setdefault("PROMPT_TOOLKIT_NO_CPR", "1")   # no "terminal doesn't support CPR" warning (F99)
     ap = argparse.ArgumentParser(prog="appbuilder", description="Build, verify and ship full-stack web apps from your terminal.")
     sub = ap.add_subparsers(dest="cmd")
     p_new = sub.add_parser("new", help="start a new project")

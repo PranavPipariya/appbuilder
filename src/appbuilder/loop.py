@@ -112,7 +112,7 @@ async def run_loop(deps: Deps, slices: list[Slice], *, thread: str, edit_brief: 
             out.stopped = "provider"
             return out
     for i, sl in enumerate(slices):
-        deps.say(f"◆ slice {i + 1}/{len(slices)} · {sl.name}")
+        deps.say(f"◆ Step {i + 1} of {len(slices)} · {sl.name}")
         await deps.build(slice_brief(i, len(slices), sl, deps.titles(sl.ids), first=i == 0), thread)
         if deps.refused():
             out.stopped = "provider"
@@ -137,10 +137,9 @@ async def run_loop(deps: Deps, slices: list[Slice], *, thread: str, edit_brief: 
             run = CheckRun(passed=run.passed + again.passed, failed=again.failed, unchecked=run.unchecked)
         state = "failing" if run.failed else ("unchecked" if run.unchecked and not run.passed else "ok")
         out.slices.append((sl.name, state))
-        deps.say(f"  {'✓' if state == 'ok' else '✗' if state == 'failing' else '○'} {sl.name}"
-                 + (f" · {len(run.passed)} check(s) pass" if run.passed else "")
-                 + (f" · {len(run.failed)} still failing" if run.failed else "")
-                 + (f" · couldn't check {', '.join(run.unchecked)}" if run.unchecked else ""))
+        deps.say({"ok": f"  ✓ {sl.name} works · tried it like a user",
+                  "failing": f"  ✗ {sl.name} · {len(run.failed)} thing(s) still not working; moving on, they're in the final list",
+                  "unchecked": f"  ○ {sl.name} · built, but couldn't be tried automatically"}[state])
     fin = await deps.final()
     if deps.refused():
         out.stopped = "provider"

@@ -303,6 +303,30 @@ class DeadlineStop(AgentMiddleware):
         return self._check(state)
 
 
+class ForceChecks(AgentMiddleware):
+    """Once looking around is spent (or refused once), the tester can only call `try_check`, and must, until every
+    requirement in its group has a check attempt. A cheap model looked at the same page ten times per slice and
+    never wrote a check, so a whole smoke run proved nothing (F100). Being forced beats being told."""
+
+    def __init__(self, wanted: set[str], attempted, looks_spent) -> None:
+        super().__init__()
+        self.wanted, self.attempted, self.looks_spent = wanted, attempted, looks_spent
+
+    def _apply(self, request):
+        told = any(isinstance(m, ToolMessage) and str(m.content).startswith("Look budget used up") for m in request.messages)
+        if (self.looks_spent() or told) and (self.wanted - self.attempted()):
+            only = [t for t in request.tools if getattr(t, "name", None) == "try_check"]
+            if only:
+                return request.override(tools=only, tool_choice="any")
+        return request
+
+    def wrap_model_call(self, request, handler):
+        return handler(self._apply(request))
+
+    async def awrap_model_call(self, request, handler):
+        return await handler(self._apply(request))
+
+
 def fallback_results(group: list, probes: dict, tag: str) -> list[RequirementResult]:
     """When a tester agent can't hand in its report (it ran out of time or calls), the harness picks, per
     requirement, its most recent reproducible check from this group. Nothing finished is thrown away (F56)."""
@@ -350,13 +374,15 @@ def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, 
             return runner(stack, PROBE_JS % {"body": body}, env=env, helpers=PROBE_PRELUDE + HELPERS_JS, timeout=150)
 
     looks = itertools.count(1)   # look + explore share one budget (F58: 115 looks in 90 s)
+    looked = {"n": 0}
     look_cap = max(8, len(requirements) + 3 * max(1, min(max_groups, -(-len(requirements) // group_size))))  # F76, F97: a one-requirement privacy slice got 4 looks
 
     def look(route: str, signed_in: bool = True) -> str:
         """Visible elements of a page: [tag, role, type-or-href, label/text, test id]."""
         if time_up():
             return TIME_UP
-        if next(looks) > look_cap:
+        looked["n"] = next(looks)
+        if looked["n"] > look_cap:
             return "Look budget used up: write your checks now with what you've learned."
         with browsers:
             out = runner(stack, LOOK_JS % {"route": json.dumps(route), "signed_in": "true" if signed_in else "false"},
@@ -367,7 +393,8 @@ def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, 
         """Run steps once and return what each watched page shows afterwards (URL, text, elements). Never frozen."""
         if time_up():
             return TIME_UP
-        if next(looks) > look_cap:
+        looked["n"] = next(looks)
+        if looked["n"] > look_cap:
             return "Look budget used up: write your checks now with what you've learned."
         with browsers:
             out = runner(stack, EXPLORE_JS % {"body": steps}, env=env, helpers=PROBE_PRELUDE + HELPERS_JS, timeout=150)
@@ -419,7 +446,9 @@ def run_spec_tester(stack: Stack, ledger: Ledger, requirements: list[Entry], *, 
         tools = [StructuredTool.from_function(look), StructuredTool.from_function(explore), StructuredTool.from_function(try_check)]
         m, mw = role_stack("tester", settings, tracer, model_override=model, trace_role="tester",
                            model_call_limit=5 * budget + 20, tool_call_limit=8 * budget + 30)
-        agent = create_agent(model=m, tools=tools, middleware=[DeadlineStop(time_up), *mw], system_prompt=TESTER_PROMPT.replace("{budget}", str(budget)),
+        force = ForceChecks(wanted, lambda: {p.requirement_id for p in list(probes.values()) if p.id.startswith(f"T{tag}")},
+                            lambda: looked["n"] >= look_cap)
+        agent = create_agent(model=m, tools=tools, middleware=[DeadlineStop(time_up), force, *mw], system_prompt=TESTER_PROMPT.replace("{budget}", str(budget)),
                              response_format=ToolStrategy(TesterReport))
         brief = {"app": goal, "pages": pages, "pages_needing_ids": [r for r in dynamic if not r.startswith("/api")],
                  "api_routes": api,

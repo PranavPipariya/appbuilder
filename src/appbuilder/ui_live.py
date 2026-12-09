@@ -80,7 +80,7 @@ ROLE_STEP = {"intent": "plan", "verifier_author": "checks", "builder": "build", 
 ROLE_NAME = {"intent": "Planner", "verifier_author": "Check writer", "builder": "Builder", "verifier": "Verifier",
              "reviewer": "Reviewer", "explorer": "Explorer", "judge": "Visual check", "orchestrator": "Coordinator"}
 SECTION = {"plan": "Planning", "checks": "Writing the checks first", "build": "Building your app",
-           "verify": "Verifying it actually works", "review": "Reviewing the turn"}
+           "verify": "Final check", "review": "Reviewing the turn"}
 
 
 def short_path(p: str) -> str:
@@ -409,13 +409,15 @@ class Story:
         st.verify_layers = [x for x in st.verify_layers if x[0] != layer] + [(layer, status)]
         if status == "skip":
             line = Text("  ◌ ", style=MUTED)
-            line.append({"tester": "spec checks"}.get(layer, layer) + f"  {note}", style=MUTED)
+            line.append({"tester": "user tests"}.get(layer, layer) + f"  {note}", style=MUTED)
             self.c.print(line, no_wrap=True, overflow="ellipsis")
             return
         if status in ("ok", "fail"):
             line = Text(f"  {'✓' if status == 'ok' else '✗'} ", style=OK if status == "ok" else BAD)
-            line.append({"e2e": "browser checks", "hidden": "hidden variants", "stubs": "stub scan", "boot": "every page loads",
-                         "runtime": "no console errors", "build": "clean production build", "tester": "spec checks written",
+            if layer == "tester" and note.startswith("0 check(s) written"):
+                return                                  # nothing happened: say nothing (F99)
+            line.append({"e2e": "everything still works", "hidden": "hidden variants", "stubs": "no placeholder code", "boot": "every page loads",
+                         "runtime": "no console errors", "build": "clean production build", "tester": "new tests written",
                          "open-api": "API refuses signed-out changes", "quick": "quick recheck"}.get(layer, layer))
             if note:
                 line.append(f"  {note}", style=MUTED)

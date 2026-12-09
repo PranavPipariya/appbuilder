@@ -300,9 +300,9 @@ def test_turn_commit_and_undo_command(tmp_path: Path):
 
     asyncio.run(run())
     out = console.export_text()
-    assert "committed turn 1" in out
+    assert "saved · /undo takes this turn back" in out
     assert "Brand home" in out
-    assert "reverted" in out
+    assert "undone:" in out
 
 
 def test_session_handle_interrupts_payload_shapes(tmp_path: Path):
