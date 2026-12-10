@@ -68,12 +68,13 @@ Other entry points: `appbuilder resume [name]`, `appbuilder list`, and `appbuild
 ## How it works
 
 ```
-you ─► Plan mode: planner → behavior test (second model) → plan card → requirements ledger
-   └─► orchestrator ─► builder (dev sandbox) ─► verifier ─► clean test env (prod build, fresh DB)
-                                                          ├─ spec-only tester → frozen UT checks
-                                                          └─ static · runtime · signed-out API sweep · all checks · hidden variants
-       middleware: ledger injection · scope guard · done gate · escalation · budget · cost
-       after the turn: commit → decision report (independent reviewer) → explorer + screenshot judge
+you ─► Plan mode: planner → behavior test (second model) → consistency check → plan card → ledger
+   └─► harness-run slice loop (plain Python, no model decides order):
+       for each cohesive slice (1–3 slices):
+         builder (dev sandbox, typecheck only) ─► spec-only tester (quick check) ─► fix if failing
+       final pass: clean prod build on fresh DB ─► static · boot · signed-out API sweep · all checks
+       after the turn: commit → decision report (independent reviewer) → optional /explore & /judge
+       /deploy: gate → Neon branch + migrations → Vercel production → live smoke test → public link
 ```
 
 - **The harness owns the truth.** The ledger is event-sourced and changed only through typed operations; agents propose, never approve. Checks are hashed once frozen. The builder can't write checks or read hidden variants; the tester can't read code; the verifier can't write app code. All of this is enforced by file permissions and by what each container mounts, not by prompts.
@@ -102,7 +103,7 @@ Source map: `src/appbuilder/`:
 |---|---|
 | Plan mode | `intent.py`, `plancard.py` |
 | Requirements | `ledger.py` |
-| Orchestration and building | `orchestrator.py`, `builder.py` |
+| Slice loop, orchestration and building | `loop.py`, `orchestrator.py`, `builder.py` |
 | Gate and verification runner | `verifier.py`, `checks.py` |
 | Clean environment and spec tester | `testenv.py`, `tester.py` |
 | Edits and decision reports | `scope.py`, `review.py` |
@@ -113,7 +114,7 @@ Source map: `src/appbuilder/`:
 | Repo import | `importer.py` |
 | Container execution, locks, loop detection, supervision | `sandbox.py`, `guards.py`, `supervise.py` |
 | Tracing, cost, caching, retries | `trace.py`, `models.py` |
-| Interface | `ui.py`, `ui_live.py`, `cli.py` |
+| Interface and smoke test | `ui.py`, `ui_live.py`, `cli.py`, `smoke.py` |
 
 ## Deploying
 
@@ -138,7 +139,9 @@ Vercel puts preview links behind a Vercel login by default. The flow says so ins
 ## Tests and measurement
 
 ```bash
-uv run pytest                                   # 74 unit tests, ~25s, no Docker, no model calls
+uv run pytest                                   # 133 unit tests, ~20s, no Docker, no model calls
+uv run appbuilder smoke                         # full slice loop on cheapest models (~5 min, ~$0.10)
+uv run appbuilder smoke --deploy                # ... plus Neon + Vercel deploy & automatic cleanup
 uv run python tests/e2e_spec_tester.py          # build → clean env → spec tester → injected regression (~$0.06, ~10 min)
 uv run python tests/e2e_plan.py                 # Plan mode in a real terminal (~$0.002)
 uv run python tests/e2e_phase4.py               # contract-mode build + injected regression (~$0.06)
@@ -151,7 +154,7 @@ uv run python tests/live_import.py              # import + behavior baseline (~$
 template/selftest.sh                            # the golden template's own checks
 
 uv run python -m appbuilder.evals_intent        # question recall/precision (~$0.03)
-uv run python -m appbuilder.evals_bugs          # seeded-bug detection + false positives ($0)
+uv run python -m appbuilder.evals_bugs          # seeded-bug detection + false positives ($0; --spec-tester for live spec-tester + TestEnv)
 uv run python -m appbuilder.evals_claims        # claims of success vs evidence ($0)
 ```
 
@@ -159,23 +162,19 @@ Every model call is written to `~/.appbuilder/cost.jsonl`; eval results go to `e
 
 ## Status
 
-**Built:** every phase of the plan, plus the redesign's first step (clean test environment and spec-only tester). Headline numbers (details and spend in [docs/progress.md](docs/progress.md)):
+**Built & proven end to end:** every phase of the plan, the clean production test environment, the spec-only tester, the harness-driven build-as-you-go slice loop (`loop.py`), and live Vercel + Neon deployments (`habits2-mu.vercel.app`, `shopping-nu-one.vercel.app`, `tomatoes-five.vercel.app`). Headline numbers (details in [docs/progress.md](docs/progress.md) and [docs/how-it-works.md](docs/how-it-works.md)):
 
 - **Verification:**
-  - seeded-bug campaign 8/8 detected, 0/3 clean runs flagged (contract mode, dev server);
+  - seeded-bug campaign 8/8 detected, 0/3 clean runs flagged (deterministic pipeline); `--spec-tester` adds spec-only authoring in clean `TestEnv`;
+  - claim–evidence gap **0.0%** across all recorded runs (`evals_claims`);
   - the explorer found a real bug in the template;
   - the import baseline caught a broken existing behavior;
-  - the clean environment found a production-only behavior (F41) on its first run.
-- **Intent:** on fully specified prompts, questions dropped from 8.5 to 0.5 after the choices/blocking split, with decision coverage unchanged (0.70 vs 0.68).
-- **Kits:** uploads, email, background jobs and realtime verified live.
-- **Models:** cheap to make, strong to check. DeepSeek V4 Flash builds, plans and orchestrates; Opus 5 (a different family) does every check: the spec tester, the verifier, the reviewer, the explorer, and the behavior test that decides which questions to ask (F44).
-- **Cost:** about $1.5 of logged model spend for the whole project so far. A small build was $0.06–0.35 with cheap checkers; expect roughly $0.5–1.5 with Opus 5 checking.
-
-**Left:**
-- **First real deploy:** Vercel login and a `DATABASE_URL` are in place, so the next `/deploy` is the first real one. A `NEON_API_KEY` would add preview branches.
-- **Redesign steps 2–5:**
-  - rerun the bug campaign against the spec tester (catch rate, false alarms);
-  - a preview window (live app, results, history, share link) beside the terminal, which needs a decision against the brief's terminal-only rule;
-  - an end-to-end eval: simulated user with a hidden brief, then build, then test, reported as pass^k with cost and time.
-- **Paid evals** (~$15–18): build-level ablations, repeated intent runs, model-written bugs, the one-time holdout run. The 13 holdout cases are written and locked; they were written by a separate Claude session, not the user.
-- **Payments kit:** needs a Stripe test key.
+  - the clean production test environment caught production-only auth rate-limiting (F41) and unregistered migrations (F54).
+- **Intent:** on fully specified prompts, questions dropped from **8.5 → 0.5** after splitting reversible decisions into plan-card choices, with decision coverage unchanged (**0.70 vs 0.68**); the plan consistency checker resolves conflicts by priority `Q > S > C > A`.
+- **Kits:** uploads, email, background jobs and realtime verified live (payments needs a Stripe test key).
+- **Models (`src/appbuilder/config.py`):**
+  - **Builder, spec tester, explorer, reviewer:** Claude Sonnet 5 (Opus 5 fallback; builder boosts to Opus 5 only when you answer `k`);
+  - **Verdict & consistency judgments (verifier, failure review, stuck-check review, plan check):** Claude Opus 5 (Sonnet 5 fallback);
+  - **Planning & chat:** DeepSeek V4 Flash;
+  - **Screenshot judge (advisory):** Gemini 3.6 Flash.
+- **Cost & speed (measured):** a full slice-mode build on real models costs **~$1.6–2.6** (e.g. `appless` $1.66, `tomatoes` $2.57, `shopping` $2.94); `appbuilder smoke` on Flash runs in ~5 min for ~$0.10.

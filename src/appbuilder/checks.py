@@ -955,7 +955,7 @@ def accept_unchecked(harness: Path, entry) -> None:
 class VerificationRunner:
     """Executes the full deterministic verification pipeline against a project's Docker stack."""
 
-    def __init__(self, stack: Stack, ledger: Ledger, *, workers: int = 2, hidden: bool = True, test_env: bool = True) -> None:
+    def __init__(self, stack: Stack, ledger: Ledger, *, workers: int = 1, hidden: bool = True, test_env: bool = True) -> None:
         self.hidden = hidden
         self.test_env = test_env            # build + check a clean production copy instead of the dev server
         self.tester = None                  # (TestEnv, [Entry], run_id) -> TesterOutcome; set by the verifier wiring

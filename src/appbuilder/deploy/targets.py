@@ -76,20 +76,51 @@ class Neon:
         self.key = api_key
 
     def _req(self, method: str, path: str, body: dict | None = None) -> dict:
+        import urllib.error
         req = urllib.request.Request(self.API + path, method=method, data=json.dumps(body).encode() if body else None,
                                      headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json", "Accept": "application/json"})
-        with urllib.request.urlopen(req, timeout=60) as r:
-            return json.loads(r.read() or b"{}")
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            detail = ""
+            try:
+                raw = e.read().decode("utf-8", errors="replace")
+                detail = (json.loads(raw).get("message") or raw)[:300]
+            except Exception:
+                pass
+            raise DeployError(f"Neon API {e.code}: {detail or e.reason}") from e
 
     def create_project(self, name: str) -> dict:
         d = self._req("POST", "/projects", {"project": {"name": name, "pg_version": 18}})
         return {"project_id": d["project"]["id"], "branch_id": d["branch"]["id"], "uri": d["connection_uris"][0]["connection_uri"]}
 
+    def prune_throwaway_branches(self, project_id: str, *, keep: set[str] = frozenset()) -> int:
+        """Delete stale preview-*, migrate-*, and app-smoke-* branches so Neon's branch cap doesn't block deploys."""
+        removed = 0
+        for b in self._req("GET", f"/projects/{project_id}/branches").get("branches", []):
+            name = b.get("name") or ""
+            if b.get("primary") or name in keep:
+                continue
+            if name.startswith(("preview-", "migrate-", "app-smoke-")):
+                try:
+                    self.delete_branch(project_id, b["id"])
+                    removed += 1
+                except DeployError:
+                    pass
+        return removed
+
     def create_branch(self, project_id: str, name: str, parent_id: str | None = None) -> dict:
         branch: dict = {"name": name}
         if parent_id:
             branch["parent_id"] = parent_id
-        d = self._req("POST", f"/projects/{project_id}/branches", {"branch": branch, "endpoints": [{"type": "read_write"}]})
+        try:
+            d = self._req("POST", f"/projects/{project_id}/branches", {"branch": branch, "endpoints": [{"type": "read_write"}]})
+        except DeployError as e:
+            if "422" in str(e) and self.prune_throwaway_branches(project_id, keep={name}):
+                d = self._req("POST", f"/projects/{project_id}/branches", {"branch": branch, "endpoints": [{"type": "read_write"}]})
+            else:
+                raise
         uri = d["connection_uris"][0]["connection_uri"]
         return {"branch_id": d["branch"]["id"], "uri": uri, "pooled_uri": _pooled(uri)}
 

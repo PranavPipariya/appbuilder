@@ -22,7 +22,7 @@ you ──► Plan mode (questions → plan card → approve)
               │  harness-driven; the ledger records what you approved
               ▼
         ┌──────────────── harness-run loop (plain Python, no model decides order) ────────────────┐
-        │  builder (Opus 5) writes code  ──►  verifier pipeline (deterministic layers + tester)   │
+        │  builder (Sonnet 5) writes slice ──► quick tester check ──► final prod TestEnv check    │
         │        ▲                                   │                                            │
         │        └──── exact failures ◄──── fail ────┘──── pass ──► "your app is ready"           │
         └────────────────────────────────────────────────────────────────────────────────────────┘
@@ -101,9 +101,9 @@ All calls go through OpenRouter (`ChatOpenRouter`), per role:
 | judge (screenshots) | Gemini 3.6 Flash | Haiku 5.5 | Advisory only. |
 
 Opus/Sonnet **5.5** and Fable 5.2 reject forced `tool_choice`, which structured answers rely on
-(F44), so the 5 generation is used. Builder and checkers now share Opus 5; their independence
-comes from context isolation (the tester and reviewers see only the plan, the check and the page,
-never the builder's code or reasoning).
+(F44), so the 5 generation is used. Independence comes from context isolation (the tester and
+reviewers see only the plan, the check and the running page, never the builder's code or reasoning)
+and model separation on verdict-deciding calls (Opus 5 reviews failures, stuck checks, and plans).
 
 **Per-role reliability stack** (outermost first): Trace → BudgetGuard → ModelCallLimit /
 ToolCallLimit → ModelRetry (3 tries, backoff) → ModelFallback → ModelRefusal → CacheBreakpoints →
@@ -372,11 +372,11 @@ Fly.io is implemented behind the same interface but has not been exercised (no a
 
 ## 9. Where things stand (honest)
 
-- **Proven end to end today**: the habit tracker (resumed project) went green on the harness-run
-  loop (15/15 checks, 16/16 requirements proven or accepted) and deployed to Vercel production;
-  the live smoke test passed at https://habits2-mu.vercel.app.
-- **Not yet proven**: a brand-new idea from first message to live link with no intervention on the
-  newest code (Opus builder + harness loop). That is the next test.
+- **Proven end to end:** habit tracker (`habits2-mu.vercel.app`), shopping list (`shopping-nu-one.vercel.app`),
+  and grocery list (`tomatoes-five.vercel.app`) deployed to Vercel + Neon, plus automated end-to-end
+  smoke + deploy verification (`uv run appbuilder smoke --deploy`).
+- **Costs (measured on Sonnet 5 builder/tester + Opus 5 reviewers + Flash planner):** a full slice-mode
+  build is ~$1.6–2.6; a follow-up edit turn is ~$0.35–0.75; `appbuilder smoke` on Flash is ~$0.10.
 - **Known rough edges**
   - Speed depends on the machine: on an 8 GB Mac under swap pressure model calls and test builds
     slow down sharply. Close heavy apps before a build.

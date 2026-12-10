@@ -72,7 +72,7 @@ class Settings(BaseModel):
     models: dict[str, ModelSettings] = Field(default_factory=_default_models)
     budget_cap_usd: float = 8.0   # per build; checking on Opus costs more than building
     question_timeout_s: int | None = 60  # None = off; Plan mode never times out
-    playwright_workers: int = 2
+    playwright_workers: int = 1  # sequential by default: avoids cross-test DB races on shared-state apps (F108)
     ask_before_commands: bool = False  # True = pause for approval on commands outside the allow-list
     # How requirements get their checks. "spec_tester": after the build, a tester that sees only the
     # approved spec checks the app in a clean test environment and freezes what reproduces.

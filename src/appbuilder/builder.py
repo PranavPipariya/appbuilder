@@ -124,8 +124,10 @@ under `/app/`.
 
 ## Finishing a Build Task
 Before you return your summary:
-1. Run `pnpm typecheck`, `pnpm lint` and `pnpm build` via `execute` and fix any errors (the verifier
-   runs a production build; a page that only works in dev fails the gate).
+1. Run `pnpm typecheck` via `execute` and fix any errors.
+   - If you are working on a multi-step slice (`Slice X of N`), **do NOT run `pnpm build`** — the
+     harness runs the clean production build once in the final check. Only run `pnpm build` when
+     explicitly fixing a production build error or when there are no slices.
 2. Call `preview_url()` to run the boot gate (health + every static route returning non-5xx).
    If any route returns 5xx, inspect `services_logs("web")` and fix it until the boot gate passes.
 3. Return a concise summary: which ledger entries were implemented (and any removed template

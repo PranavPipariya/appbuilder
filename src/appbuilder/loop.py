@@ -91,9 +91,12 @@ def slice_brief(i: int, n: int, sl: Slice, titles: str, first: bool) -> str:
         head = ("Build the app in slices; each slice is checked like a user would before the next one starts. "
                 "First, set up what the whole plan needs (database tables for every slice, layout, navigation, the "
                 "chosen design direction), then " + head[0].lower() + head[1:])
+    else:
+        head += " If an earlier slice already implemented this cleanly and nothing needs changing, confirm briefly and stop without rebuilding."
     return (head + " Follow the other approved requirements (details like empty states, validation and layout) "
-            "as you go; they aren't checked separately. Keep typecheck clean. Don't write tests. When this slice "
-            "works, stop with one line saying what you built.")
+            "as you go; they aren't checked separately. Do NOT run `pnpm build` during a slice (the final check "
+            "runs the clean production build); just keep typecheck clean and confirm the dev server works. "
+            "Don't write tests. When this slice works, stop with one line saying what you built.")
 
 
 def fix_brief(failed: list[tuple[str, str, str]], scope: str) -> str:
@@ -153,10 +156,15 @@ async def run_loop(deps: Deps, slices: list[Slice], *, thread: str, edit_brief: 
             retired = await deps.recheck(fin.failed)
             real = [f for f in fin.failed if f[0] not in retired]
         if real or not fin.layers_ok:
-            what = fix_brief(real, "the finished app") if real else (
-                "The finished app fails its production checks (build, boot or the signed-out API sweep). Fix it, "
-                "then stop with one line.\n" + fin.report[:4000])
-            await deps.build(what, thread)
+            parts = []
+            if not fin.layers_ok:
+                parts.append(
+                    "The finished app fails its production checks (build, boot or the signed-out API sweep). "
+                    "Fix the cause and confirm with `pnpm build`, then stop with one line.\n" + fin.report[:4000]
+                )
+            if real:
+                parts.append(fix_brief(real, "the finished app"))
+            await deps.build("\n\n".join(parts), thread)
             if deps.refused():
                 out.stopped = "provider"
                 out.final = fin
@@ -168,16 +176,20 @@ async def run_loop(deps: Deps, slices: list[Slice], *, thread: str, edit_brief: 
 
 
 async def make_slices(core: list[tuple[str, str, str]], ask_model: Callable[[str], Awaitable[list[dict]]] | None) -> list[Slice]:
-    """Group core requirements (id, title, statement) into 2-5 slices in build order. A cheap model call when
-    available; otherwise a plain grouping (sign-up first, privacy last, the rest in pairs)."""
+    """Group core requirements (id, title, statement) into 1-3 cohesive slices (up to 4 for larger apps) in
+    build order. A cheap model call when available; otherwise a plain grouping (sign-up first, privacy last,
+    the rest in chunks of 4)."""
     if not core:
         return []
+    if len(core) <= 2:
+        return [Slice(" & ".join(t for _, t, _ in core)[:60], [i for i, _, _ in core])]
     if ask_model is not None:
         try:
             raw = await ask_model(
-                "Group these requirements of a web app into 2 to 5 slices in the order a builder should build them. "
-                "Each slice is something a user can try on its own (e.g. 'Sign up', 'Add and list expenses', "
-                "'Edit and delete', 'Totals', 'Privacy'). Every id exactly once. Privacy and sharing go last.\n"
+                "Group these requirements of a web app into 1 to 3 cohesive slices (up to 4 only for larger "
+                "multi-page apps) in the order a builder should build them. Put tightly coupled actions on the "
+                "same screen in the SAME slice — never split add, toggle, sort, clear, and reload-persistence "
+                "of one list into separate slices. Privacy or sharing goes in the last slice. Every id exactly once.\n"
                 + "\n".join(f"{i}: {t} — {s}" for i, t, s in core))
             ids = {i for i, _, _ in core}
             out, seen = [], set()
@@ -196,5 +208,5 @@ async def make_slices(core: list[tuple[str, str, str]], ask_model: Callable[[str
     first = [c for c in core if re.search(r"(?i)sign|account|auth|log ?in", c[1])]
     last = [c for c in core if re.search(r"(?i)privacy|private|share|sharing|invite", c[1]) and c not in first]
     mid = [c for c in core if c not in first and c not in last]
-    groups = ([first] if first else []) + [mid[k:k + 2] for k in range(0, len(mid), 2)] + ([last] if last else [])
+    groups = ([first] if first else []) + [mid[k:k + 4] for k in range(0, len(mid), 4)] + ([last] if last else [])
     return [Slice(" & ".join(t for _, t, _ in g)[:60], [i for i, _, _ in g]) for g in groups if g]

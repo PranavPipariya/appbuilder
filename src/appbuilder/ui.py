@@ -80,6 +80,11 @@ HELP = [
 ]
 
 
+KEEP_GOING_RE = re.compile(
+    r"(?i)\s*(keep going|continue|go on|carry on|finish( it)?|keep testing|test the rest|fix (it|them|these|everything))\W*\s*"
+)
+
+
 def make_console() -> Console:
     # patch_stdout replaces sys.stdout with a proxy that isn't a TTY; force colours anyway.
     return Console(force_terminal=True, color_system="truecolor", highlight=False, soft_wrap=False)
@@ -604,7 +609,8 @@ class Session:
         self.escalation.reset()
         base = await asyncio.to_thread(self.project.head)
         request = text
-        if not plan_build and self.ledger.by_status("approved", "done"):
+        is_keep_going = bool(KEEP_GOING_RE.fullmatch(text))
+        if not plan_build and not is_keep_going and self.ledger.by_status("approved", "done"):
             try:
                 text, to_plan = await self._scope_edit(text)
             except asyncio.CancelledError:
@@ -892,15 +898,20 @@ class Session:
                 f"  [dim]Building in {len(slices)} step{'s' if len(slices) != 1 else ''}, each one tried like a user would before the next: "
                 f"{E(' → '.join(sl.name for sl in slices))}[/]"))
             out = await run_loop(Deps(), slices, thread=thread)
-        elif re.fullmatch(r"(?i)\s*(keep going|continue|go on|carry on|finish( it)?|keep testing|test the rest|fix (it|them|these|everything))\W*\s*", text) \
-                and (untested := [i for i in core_ids(self.ledger) if i in set(getattr(load_latest_run_report(self.project.harness), "missing_ledger_checks", []) or [])
-                                  or self._failing_core(i)]):
-            core = [(i, self.ledger.entries[i].title, self.ledger.entries[i].statement) for i in untested]
-            slices = await make_slices(core, self._slice_model)
-            self.console.print(Text.from_markup(
-                f"  [dim]Testing what isn't proven yet, like a user would, and fixing only what fails: "
-                f"{E(' → '.join(sl.name for sl in slices))}[/]"))
-            out = await run_loop(Deps(), slices, thread=thread, check_only=True)
+        elif KEEP_GOING_RE.fullmatch(text):
+            rr = load_latest_run_report(self.project.harness)
+            untested = [i for i in core_ids(self.ledger)
+                        if i in set(getattr(rr, "missing_ledger_checks", []) or []) or self._failing_core(i)]
+            if untested:
+                core = [(i, self.ledger.entries[i].title, self.ledger.entries[i].statement) for i in untested]
+                slices = await make_slices(core, self._slice_model)
+                self.console.print(Text.from_markup(
+                    f"  [dim]Testing what isn't proven yet, like a user would, and fixing only what fails: "
+                    f"{E(' → '.join(sl.name for sl in slices))}[/]"))
+                out = await run_loop(Deps(), slices, thread=thread, check_only=True)
+            else:
+                self.console.print(Text.from_markup("  [dim]Re-running the final check and fixing anything that fails…[/]"))
+                out = await run_loop(Deps(), [], thread=thread, check_only=True)
         else:
             brief = (f"The user asked: {text}\n\nMake that change (only that; keep existing visible text, labels and test "
                      "ids as they are unless the change is about them), keep typecheck clean, then stop with one line. "

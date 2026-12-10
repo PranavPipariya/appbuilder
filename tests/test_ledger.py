@@ -70,3 +70,21 @@ def test_tools_respect_role(tmp_path):
     propose = next(t for t in ledger_tools(led, "intent", allow=("propose",)))
     out = propose.invoke({"title": "Weekly email", "statement": "Every Monday...", "source": "expanded"})
     assert out == "proposed I-04" and led.entries["I-04"].status == "proposed"
+
+
+def test_core_ids_includes_picked_extras_reference_features_and_one_privacy(tmp_path):
+    from appbuilder.ledger import core_ids
+    led = Ledger(tmp_path / "intent")
+    e_stated = led.propose(title="Add items", statement="User adds items", source="stated", category="feature", by="intent")
+    e_extra = led.propose(title="Item tags", statement="Tag items", source="expanded", category="feature", by="intent")
+    e_ref = led.propose(title="Trello: Kanban columns", statement="Columns", source="inferred", category="feature", by="intent")
+    e_irrev = led.propose(title="Multi-tenant orgs", statement="Orgs", source="default", category="auth", reversibility="irreversible", by="intent")
+    e_detail = led.propose(title="Empty state", statement="Show message", source="default", category="behavior", by="intent")
+    e_design = led.propose(title="Design: Fresh", statement="Green", source="stated", category="design", by="intent")
+    e_priv1 = led.propose(title="Only I see my data", statement="Private", source="stated", category="privacy", by="intent")
+    e_priv2 = led.propose(title="Default privacy", statement="Only own data", source="default", category="privacy", by="intent")
+    for eid in (e_stated, e_extra, e_ref, e_irrev, e_detail, e_design, e_priv1, e_priv2):
+        led.set_status(eid, "approved", by="user")
+    got = core_ids(led)
+    assert got == [e_stated, e_extra, e_ref, e_irrev, e_priv1]
+    assert e_detail not in got and e_design not in got and e_priv2 not in got

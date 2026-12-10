@@ -91,6 +91,14 @@ def test_broken_production_build_is_fixed_once_from_the_report():
     assert out.ok and "Type error in page.tsx" in d.builds[-1]
 
 
+def test_broken_production_build_and_failing_check_both_reach_the_builder():
+    bad = Final(ok=False, layers_ok=False, failed=[("UT-1", "I-01", "timeout")], report="next build: uncached data outside Suspense")
+    d = Fake(finals=[bad, Final(ok=True, layers_ok=True)])
+    out = run(d)
+    assert out.ok
+    assert "uncached data outside Suspense" in d.builds[-1] and "timeout" in d.builds[-1] and "pnpm build" in d.builds[-1]
+
+
 def test_edit_turn_builds_once_then_final():
     d = Fake()
     out = asyncio.run(run_loop(d, [], thread="t", edit_brief="make the button blue"))
@@ -120,3 +128,27 @@ def test_keep_going_tests_without_rebuilding():
     out = asyncio.run(run_loop(d, SLICES, thread="t", check_only=True))
     assert d.builds == [d.builds[0]] and "edit does not save" in d.builds[0]   # only the fix, no slice builds
     assert any("Testing 1 of 2" in m for m in d.said)
+
+
+def test_slice_brief_skips_prod_build_and_small_apps_collapse_to_one_slice():
+    from appbuilder.loop import slice_brief
+    b1 = slice_brief(0, 2, SLICES[0], "I-01", first=True)
+    b2 = slice_brief(1, 2, SLICES[1], "I-02", first=False)
+    assert "Do NOT run `pnpm build`" in b1 and "Do NOT run `pnpm build`" in b2
+    assert "without rebuilding" in b2
+
+    called = False
+    async def boom(prompt):
+        nonlocal called
+        called = True
+        return []
+    got = asyncio.run(make_slices([("I-01", "Add item", "s"), ("I-02", "Delete item", "s")], boom))
+    assert not called and len(got) == 1 and got[0].ids == ["I-01", "I-02"]
+
+
+def test_keep_going_regex_matches_continuation_not_edits():
+    from appbuilder.ui import KEEP_GOING_RE
+    for ok in ("keep going", "Keep going!", "continue", "fix them", "test the rest"):
+        assert KEEP_GOING_RE.fullmatch(ok), ok
+    for no in ("add tags to items", "make the header blue", "keep going and add dark mode"):
+        assert not KEEP_GOING_RE.fullmatch(no), no

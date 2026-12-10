@@ -144,43 +144,43 @@ class TerminalAnswerer:
             full = low in ("details", "detail", "more", "full")
             if full:
                 continue
-            if low in ("approve", "ok", "yes", "y", "go", "lgtm"):
+            if low in ("approve", "approved", "ok", "okay", "yes", "y", "go", "lgtm", "looks good", "sounds good", "build", "build it", "ship it"):
                 review.approved = True
                 return review
-            if low in ("cancel", "stop", "no"):
+            if low in ("cancel", "stop", "no", "n", "quit"):
                 return review
-            if m := re.fullmatch(r"q(\d+)\s+(.+)", raw, flags=re.I):
+            if m := re.fullmatch(r"q\s*(\d+)\s+(.+)", raw, flags=re.I) or re.fullmatch(r"q(\d+)([a-d])", raw, flags=re.I):
                 i = int(m[1]) - 1
                 if 0 <= i < len(card.result.choices):
                     c = card.result.choices[i]
                     v = m[2].strip()
                     review.choices[c.id] = LETTERS.index(v.lower()) if len(v) == 1 and v.lower() in LETTERS[:len(c.options)] else v
                 continue
-            if m := re.fullmatch(r"x(\d+)", low):
+            if m := re.fullmatch(r"x\s*(\d+)", low):
                 i = int(m[1]) - 1
                 if 0 <= i < n_extra:
                     review.extras ^= {i}
                 continue
-            if m := re.fullmatch(r"d(\d+)", low):
+            if m := re.fullmatch(r"d\s*(\d+)", low):
                 i = int(m[1]) - 1
                 if 0 <= i < len(card.draft.design_directions):
                     review.design = i
                 continue
-            if m := re.fullmatch(r"([-+])a(\d+)", low):
+            if m := re.fullmatch(r"([-+])\s*a\s*(\d+)", low):
                 i = int(m[2]) - 1
                 if 0 <= i < n_assume:
                     (review.rejected_assumptions.add if m[1] == "-" else review.rejected_assumptions.discard)(i)
                 continue
-            if m := re.fullmatch(r"a(\d+)\s*:\s*(.+)", raw, flags=re.I):
+            if m := re.fullmatch(r"a\s*(\d+)\s*:\s*(.+)", raw, flags=re.I):
                 i = int(m[1]) - 1
                 if 0 <= i < n_assume:
                     review.edited_assumptions[i] = m[2].strip()
                     review.rejected_assumptions.discard(i)
                 continue
-            if ref and (m := re.fullmatch(r"-c(\d+)", low)) and 0 < int(m[1]) <= len(ref.core):
+            if ref and (m := re.fullmatch(r"-\s*c\s*(\d+)", low)) and 0 < int(m[1]) <= len(ref.core):
                 review.reference_core_dropped ^= {int(m[1]) - 1}
                 continue
-            if ref and (m := re.fullmatch(r"\+s(\d+)", low)) and 0 < int(m[1]) <= len(ref.stretch):
+            if ref and (m := re.fullmatch(r"\+\s*s\s*(\d+)", low)) and 0 < int(m[1]) <= len(ref.stretch):
                 review.reference_stretch_added ^= {int(m[1]) - 1}
                 continue
-            self.s.console.print("[dim]Didn't catch that.[/]")
+            self.s.console.print("[dim]Didn't catch that — type 'approve' to build, 'cancel' to stop, 'details', or e.g. 'x1', 'd2', 'q1 b'.[/]")

@@ -41,7 +41,7 @@ def run(deploy: bool = False, timeout_min: int = 30, keep: bool = False) -> int:
     c.logfile_read = log
     pats = [r"What do you want to build", r"Enter for the recommended", r"approve, or change something",
             r"How do you want to work", r"\[y/N\]", r"k to keep trying|a to accept it as built",
-            r"Your app is ready|Not done yet", r"Live at https?://\S+|deploy · \w+",
+            r"Your app is ready|Not done yet", r"Live at https?://\S+|deploy · \w+|deploy failed:[^\n]+",
             r"Type a new cap in dollars", r"Where should it go live|Custom domain\?"]
     result, deployed, link = "timeout", False, ""
     deadline = time.time() + timeout_min * 60

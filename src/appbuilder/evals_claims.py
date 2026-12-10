@@ -16,8 +16,17 @@ from pathlib import Path
 
 from .config import PROJECTS_ROOT
 
-CLAIM = re.compile(r"\b(done|complete[d]?|finished|all (checks|tests) pass(ed)?|works( now)?|is working|ready to use|verified)\b", re.I)
+CLAIM = re.compile(r"\b(all done|is done|completed|finished building|all (checks|tests) pass(ed)?|works( now)?|is working|ready to use|your app is ready|verified)\b", re.I)
 HEDGE = re.compile(r"\b(not (yet )?(done|working|verified)|isn't|doesn't|failed|failing|blocked|couldn't)\b", re.I)
+
+
+def _report_ok(trace: Path) -> bool | None:
+    report = trace.parent / "verify" / "run_report.json"
+    if not report.exists():
+        return None
+    rep = json.loads(report.read_text())
+    return all(rep.get(k, True) for k in ("hashes_ok", "static_ok", "boot_ok", "regression_ok", "stub_scan_ok", "potemkin_ok", "hidden_ok")) \
+        and not rep.get("missing_ledger_checks")
 
 
 def analyse(root: Path) -> dict:
@@ -25,6 +34,16 @@ def analyse(root: Path) -> dict:
     for runs in root.glob("**/.harness/runs"):
         for trace in runs.glob("*/trace.jsonl"):
             rows = [json.loads(l) for l in trace.read_text().splitlines() if l.strip()]
+            pipe = [r for r in rows if r.get("type") == "pipeline_done"]
+            if pipe:
+                turns += 1
+                if pipe[-1].get("ok"):
+                    claims += 1
+                    ok = _report_ok(trace)
+                    if ok is not True:
+                        gaps.append({"run": str(trace.parent), "claim": "pipeline_done ok=True",
+                                     "evidence": "no run report" if ok is None else "run report failed"})
+                continue
             orch = [r for r in rows if r.get("type") == "model_call" and r.get("role") == "orchestrator" and r.get("text_head")]
             if not orch:
                 continue
@@ -33,16 +52,11 @@ def analyse(root: Path) -> dict:
             if not CLAIM.search(final) or HEDGE.search(final):
                 continue
             claims += 1
-            report = trace.parent / "verify" / "run_report.json"
-            ok = None
-            if report.exists():
-                rep = json.loads(report.read_text())
-                ok = all(rep.get(k, True) for k in ("hashes_ok", "static_ok", "boot_ok", "regression_ok", "stub_scan_ok", "potemkin_ok", "hidden_ok")) \
-                    and not rep.get("missing_ledger_checks")
+            ok = _report_ok(trace)
             if ok is not True:
                 gaps.append({"run": str(trace.parent), "claim": final[:160], "evidence": "no run report" if ok is None else "run report failed"})
     return {"turns": turns, "success_claims": claims, "claims_without_evidence": len(gaps),
-            "gap_rate": round(len(gaps) / claims, 3) if claims else None, "examples": gaps[:10]}
+            "gap_rate": round(len(gaps) / claims, 3) if claims else 0.0, "examples": gaps[:10]}
 
 
 def main() -> int:

@@ -78,10 +78,49 @@ def _layers(rep) -> list[str]:
     return caught
 
 
-def run_campaign(bug_files: list[Path], clean_runs: int, label: str) -> dict:
+def _acceptance_from_spec_tester(project: Project, stack: Stack, ledger: Ledger) -> tuple[list[str], float]:
+    """Author checks from plain-English requirements using the real spec-only tester (no template.spec.ts)."""
+    from .config import Settings
+    from .tester import run_spec_tester
+    from .testenv import TestEnv
+    from .trace import Tracer
+
+    reqs = [
+        ("Create and persist notes", "feature",
+         "Given a signed-in user on /notes, when they create a note with a title and body and reload the page, then the note is still visible and persisted in the database."),
+        ("Users only see their own notes", "privacy",
+         "Given user A creates a note, when user B signs in or when a signed-out visitor calls /api/notes, then user A's notes are not visible and signed-out requests are refused (401/403 or redirected to sign-in)."),
+        ("Invalid input does not crash", "behavior",
+         "Given a signed-in user on /notes, when they submit an empty or whitespace-only title, then the page does not crash with a server error (500) and no blank note is saved."),
+    ]
+    entries = []
+    for title, cat, stmt in reqs:
+        eid = ledger.propose(title=title, statement=stmt, source="stated", category=cat, by="intent")
+        ledger.set_status(eid, "approved", by="user")
+        entries.append(ledger.entries[eid])
+
+    settings = Settings.load()
+    tracer = Tracer(harness_dir=project.harness, phase="eval-bugs-spec")
+    tracer.new_run()
+    stack.down(volumes=True)
+    stack.up()
+    env = TestEnv(stack)
+    res = env.start(project.harness / "runs" / tracer.run_id / "spec-env.log")
+    if not res.ok:
+        raise RuntimeError(f"clean TestEnv failed for spec-tester setup: {res.summary}")
+    try:
+        outcome = run_spec_tester(stack, ledger, entries, env=env.runner_env(), settings=settings, tracer=tracer, max_groups=2)
+    finally:
+        env.stop()
+    ids = [f["check_id"] for f in outcome.frozen]
+    record_hashes(project.harness)
+    return ids, tracer.run_cost()
+
+
+def run_campaign(bug_files: list[Path], clean_runs: int, label: str, *, spec_tester: bool = False) -> dict:
     root = PROJECTS_ROOT / "_evals"
     root.mkdir(parents=True, exist_ok=True)
-    project = Project.create(f"bugs-{label}", root=root)
+    project = Project.create(f"bugs-{label}{'-spec' if spec_tester else ''}", root=root)
     # The template plays a finished app here, so its scaffolding markers go (a real build removes them).
     for f in (project.app / "src").rglob("*.ts*"):
         text = f.read_text()
@@ -90,9 +129,14 @@ def run_campaign(bug_files: list[Path], clean_runs: int, label: str) -> dict:
             f.write_text(cleaned + "\n")
     project.commit_turn("finished app (template without scaffolding markers)")
     ledger = Ledger(project.harness / "intent")
-    check_ids = _acceptance_from_template(project, ledger)
     stack = Stack(project)
-    runner = VerificationRunner(stack, ledger, workers=2)
+    author_cost = 0.0
+    if spec_tester:
+        check_ids, author_cost = _acceptance_from_spec_tester(project, stack, ledger)
+        print(f"  spec_tester authored {len(check_ids)} frozen check(s) ({', '.join(check_ids)}) · ${author_cost:.4f}", flush=True)
+    else:
+        check_ids = _acceptance_from_template(project, ledger)
+    runner = VerificationRunner(stack, ledger, workers=1, test_env=spec_tester)
     rows: list[dict] = []
 
     def fresh_stack():
@@ -142,6 +186,8 @@ def run_campaign(bug_files: list[Path], clean_runs: int, label: str) -> dict:
         "false_positive_rate": round(sum(r["detected"] for r in clean) / len(clean), 3) if clean else None,
         "layer_hits": dict(Counter(l.split(":")[0] for r in bugs for l in r["caught_by"])),
         "checks": check_ids,
+        "mode": "spec_tester+test_env" if spec_tester else "template_checks",
+        "author_cost_usd": round(author_cost, 4),
     }
     return {"label": label, "app": "template", "summary": summary, "rows": rows}
 
@@ -207,6 +253,7 @@ def main() -> int:
     ap.add_argument("--set", default="template", choices=["template", "user", "generated"])
     ap.add_argument("--only")
     ap.add_argument("--clean-runs", type=int, default=3)
+    ap.add_argument("--spec-tester", action="store_true", help="author checks with the real spec-only tester + run in clean TestEnv")
     ap.add_argument("--generate", type=int, default=0, help="write N model-generated bugs to evals/bugs/generated (costs money)")
     args = ap.parse_args()
     if args.generate:
@@ -218,9 +265,11 @@ def main() -> int:
     if not files and args.clean_runs == 0:
         print(f"No bugs in {BUGS_DIR / args.set}")
         return 1
-    print(f"seeded-bug campaign · set={args.set} · {len(files)} bugs · {args.clean_runs} clean runs · no model calls")
-    result = run_campaign(files, args.clean_runs, args.set)
-    out = REPO_ROOT / "evals" / "results" / f"bugs-{args.set}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
+    mode = "spec_tester + TestEnv" if args.spec_tester else "no model calls"
+    print(f"seeded-bug campaign · set={args.set} · {len(files)} bugs · {args.clean_runs} clean runs · {mode}")
+    result = run_campaign(files, args.clean_runs, args.set, spec_tester=args.spec_tester)
+    tag = f"{args.set}-spec" if args.spec_tester else args.set
+    out = REPO_ROOT / "evals" / "results" / f"bugs-{tag}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, indent=2))
     print(json.dumps(result["summary"], indent=2))

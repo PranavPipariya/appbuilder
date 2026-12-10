@@ -62,7 +62,11 @@ async def _amain(args: argparse.Namespace) -> int:
         if not slug:
             console.print("[dim]Nothing to resume. Start with: appbuilder new <name>[/]")
             return 1
-        project = Project.open(slug)
+        try:
+            project = Project.open(slug)
+        except FileNotFoundError as e:
+            console.print(f"[#e06c75]{e}[/]")
+            return 1
     elif args.cmd == "new":
         name = args.name or (await PromptSession().prompt_async("Project name › ")).strip() or "my-app"
         project = Project.create(name)

@@ -141,7 +141,12 @@ SMOKE_JS = r"""
     catch (e) { res.routes.push([r, String(e.message).slice(0, 80)]); }
   }
   for (const a of %(apis)s) {
-    try { const resp = await page.request.get(a); res.api.push([a, resp.status()]); } catch (e) { res.api.push([a, "error"]); }
+    try {
+      let resp = await page.request.get(a);
+      if (resp.status() === 405) resp = await page.request.post(a, { data: {} });
+      if (resp.status() === 405) resp = await page.request.delete(a);
+      res.api.push([a, resp.status()]);
+    } catch (e) { res.api.push([a, "error"]); }
   }
   if (%(signup)s) { try { res.signup = (await signUp(page, "probe")).email; } catch (e) { res.signup = "failed: " + String(e.message).slice(0, 120); } }
   return res;
@@ -164,7 +169,7 @@ def smoke(stack: Stack, base_url: str) -> tuple[bool, str]:
         return False, f"smoke script failed: {out[-300:]}"
     res = json.loads(line[len("__RESULT__"):])
     bad = [f"{r} → {s}" for r, s in res.get("routes", []) if not (isinstance(s, int) and s < 500)]
-    bad += [f"{a} → {s} (expected 401 signed out)" for a, s in res.get("api", []) if s != 401]
+    bad += [f"{a} → {s} (expected 401/403 signed out)" for a, s in res.get("api", []) if s not in (401, 403)]
     if isinstance(res.get("signup"), str) and res["signup"].startswith("failed"):
         bad.append(f"synthetic user sign-up {res['signup']}")
     if res.get("__error"):

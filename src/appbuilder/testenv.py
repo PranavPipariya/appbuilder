@@ -42,6 +42,7 @@ class EnvResult:
 
 @dataclass
 class TestEnv:
+    __test__ = False
     stack: Stack
     db_name: str = field(default_factory=lambda: f"check_{uuid.uuid4().hex[:8]}")
     started: bool = False

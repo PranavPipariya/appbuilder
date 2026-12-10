@@ -305,3 +305,57 @@ def test_first_vercel_deploy_skips_the_preview_and_goes_to_production_on_approva
     assert out.ok and out.production is not None and "first deploy" in " ".join(said)
     assert "preview: none" in asked[-1]
     assert ("delete", f"preview-{p.head()[:7]}") in n.calls        # its database branch isn't left behind
+
+
+def test_smoke_handles_post_only_routes_and_catches_open_api(tmp_path, monkeypatch):
+    """POST-only mutation endpoints (like /api/items/clear-checked) return 405 on GET and 401 on POST."""
+    import json as _j
+    from appbuilder.deploy import flow as df
+    from appbuilder import runnerjs, supervise
+
+    assert "resp.status() === 405" in df.SMOKE_JS and "page.request.post" in df.SMOKE_JS
+    p, _ = _project(tmp_path)
+    stack = type("S", (), {"project": p})()
+    monkeypatch.setattr(supervise, "discover_routes", lambda app: (["/", "/api/items", "/api/items/clear-checked"], []))
+
+    monkeypatch.setattr(runnerjs, "run_node", lambda s, script, timeout=300: (
+        0, "__RESULT__" + _j.dumps({"routes": [["/", 200]], "api": [["/api/items", 401], ["/api/items/clear-checked", 401]], "signup": None})
+    ))
+    ok, summary = df.smoke(stack, "https://example.vercel.app")
+    assert ok, summary
+
+    monkeypatch.setattr(runnerjs, "run_node", lambda s, script, timeout=300: (
+        0, "__RESULT__" + _j.dumps({"routes": [["/", 200]], "api": [["/api/items/clear-checked", 200]], "signup": None})
+    ))
+    ok2, summary2 = df.smoke(stack, "https://example.vercel.app")
+    assert not ok2 and "401/403" in summary2
+
+
+def test_neon_create_branch_prunes_stale_throwaways_on_422():
+    from appbuilder.deploy.targets import DeployError, Neon
+    n = Neon("k")
+    deleted = []
+    calls = {"post": 0}
+
+    def fake_req(method, path, body=None):
+        if method == "POST" and path.endswith("/branches"):
+            calls["post"] += 1
+            if calls["post"] == 1:
+                raise DeployError("Neon API 422: branches limit exceeded")
+            return {"branch": {"id": "br-new"}, "connection_uris": [{"connection_uri": "postgres://u:p@ep-x.neon.tech/db"}]}
+        if method == "GET" and path.endswith("/branches"):
+            return {"branches": [
+                {"id": "br-main", "name": "production", "primary": True},
+                {"id": "br-app", "name": "app-tomatoes", "primary": False},
+                {"id": "br-old", "name": "preview-abc1234", "primary": False},
+                {"id": "br-smk", "name": "app-smoke-01", "primary": False},
+            ]}
+        if method == "DELETE":
+            deleted.append(path.split("/")[-1])
+            return {}
+        raise AssertionError((method, path))
+
+    n._req = fake_req  # type: ignore[method-assign]
+    out = n.create_branch("proj-1", "migrate-1234567")
+    assert out["branch_id"] == "br-new" and calls["post"] == 2
+    assert set(deleted) == {"br-old", "br-smk"}   # never touches production or app-tomatoes

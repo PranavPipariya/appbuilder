@@ -60,14 +60,22 @@ class Entry(BaseModel):
 
 
 def core_ids(ledger: "Ledger") -> list[str]:
-    """The requirements worth proving with a check: what the user actually asked for, plus privacy. Defaults
-    and assumptions (empty states, validation copy, layout) and the design direction are details: built, shown
-    in the plan, never separately proven. A 3-sentence idea became 22 requirements, each needing a frozen
-    browser check, and verification took longer than building (F95)."""
+    """The requirements worth proving with a check: what the user asked for, explicitly opted into (extras,
+    'like X' reference features, irreversible choices), plus one privacy requirement. Defaults and assumptions
+    (empty states, validation copy, layout) and the design direction are details: built, shown in the plan,
+    never separately proven (F95)."""
     live = [e for e in ledger.entries.values() if e.status in ("approved", "done")]
     import re
     is_priv = lambda e: e.category == "privacy" or bool(re.search(r"(?i)\bprivate\b|\bprivacy\b|only (i|me) can see|another user", f"{e.title} {e.statement[:200]}"))
-    core = [e.id for e in live if e.source == "stated" and e.category not in ("design", "assumption", "operational") and not is_priv(e)]
+    is_core = lambda e: (
+        e.category not in ("design", "assumption", "operational")
+        and (
+            e.source in ("stated", "expanded")
+            or (e.source == "inferred" and e.category == "feature")
+            or e.reversibility == "irreversible"
+        )
+    )
+    core = [e.id for e in live if is_core(e) and not is_priv(e)]
     privacy = sorted((e for e in live if is_priv(e) and e.category not in ("design",)), key=lambda e: e.source != "stated")
     if privacy:
         core.append(privacy[0].id)            # exactly one privacy proof, the user's own wording first (F106: counted twice)
