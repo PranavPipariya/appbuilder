@@ -32,7 +32,15 @@ from .trace import BudgetGuard, CacheBreakpoints, TraceMiddleware, Tracer
 
 
 
-def chat_model(ms: ModelSettings, *, model_name: str | None = None) -> ChatOpenRouter:
+def chat_model(ms: ModelSettings, *, model_name: str | None = None) -> BaseChatModel:
+    target = model_name or ms.model
+    if target.startswith("codex/"):
+        from .codex_llm import ChatCodex
+        return ChatCodex(
+            model_name=target.removeprefix("codex/"),
+            reasoning_effort=ms.reasoning_effort or "low",
+            timeout_s=ms.timeout_s,
+        )
     key = load_openrouter_key()
     REDACTOR.add("OPENROUTER_API_KEY", key)
     kwargs: dict[str, Any] = {}
@@ -40,7 +48,7 @@ def chat_model(ms: ModelSettings, *, model_name: str | None = None) -> ChatOpenR
         kwargs["reasoning"] = {**({"effort": ms.reasoning_effort} if ms.reasoning_effort else {}),
                                **({"exclude": False} if ms.show_reasoning else {})}
     return ChatOpenRouter(
-        model_name=model_name or ms.model,
+        model_name=target,
         openrouter_api_key=key,
         temperature=ms.temperature,
         # Always cap output: OpenRouter pre-authorizes at the max output cost (Phase 0, F6).

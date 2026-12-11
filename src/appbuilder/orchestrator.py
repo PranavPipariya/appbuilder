@@ -10,15 +10,17 @@ plug in here as additional subagents and gates.
 from __future__ import annotations
 
 from collections import deque
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 
 from deepagents import FilesystemPermission, create_deep_agent
+from deepagents.middleware.subagents import CompiledSubAgent
 from .sandbox import ask_user
 from deepagents.backends import CompositeBackend, FilesystemBackend, StateBackend
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.graph import END, START, MessagesState, StateGraph
 
 from .builder import build_builder_subagent
 from .checks import VerificationRunner
@@ -156,6 +158,48 @@ class OnlyOurSubagents(AgentMiddleware):
         return self._refuse(request.tool_call) or await handler(request)
 
 
+HYBRID_ORCHESTRATOR_PROMPT = """You are the orchestrator of an app builder running in the user's terminal.
+You coordinate full-stack Next.js app builds, edits, verification, and user Q&A.
+
+Your capabilities:
+- Read project files under `/app/` (read-only), `/intent/`, `/acceptance/`, `/runs/`, and `/memory/`.
+- Inspect the running stack (`services_status`, `services_logs`, `preview_url`) and ledger (`ledger_view`).
+- Delegate builds, edits, fixes, and "keep going" continuations via `task(subagent_type="app_pipeline", description=...)`.
+  `app_pipeline` runs the harness's deterministic build-as-you-go pipeline (cohesive slices → sandboxed builder →
+  spec-only user-tester → clean production TestEnv verification) and returns the exact verified outcome.
+
+Rules:
+- For ANY build, edit, fix, or continuation request, call `task(subagent_type="app_pipeline", description=...)`
+  immediately in ONE call. Do NOT pre-read `/app/` files before delegating.
+- Never call `app_pipeline` twice in the same turn unless the user explicitly asks to retry.
+- When `app_pipeline` returns, reply in one short sentence summarizing its exact result. Never claim checks passed
+  if it reported open items or failures.
+- For pure questions about the app, logs, or checks, answer concisely using your read-only tools.
+{profile}"""
+
+
+def _build_pipeline_subagent(pipeline_fn: Callable[[str], Awaitable[str]]) -> CompiledSubAgent:
+    """Wrap the deterministic slice/edit/verify loop as a deepagents CompiledSubAgent."""
+    async def run_node(state: MessagesState) -> dict[str, Any]:
+        msgs = state.get("messages") or []
+        desc = str(getattr(msgs[-1], "content", "")) if msgs else ""
+        summary = await pipeline_fn(desc)
+        return {"messages": [AIMessage(content=summary)]}
+
+    g = StateGraph(MessagesState)
+    g.add_node("run_pipeline", run_node)
+    g.add_edge(START, "run_pipeline")
+    g.add_edge("run_pipeline", END)
+    return {
+        "name": "app_pipeline",
+        "description": (
+            "Runs the deterministic build-as-you-go slice loop (sandboxed builder, spec-only browser tester, "
+            "and clean production TestEnv verification) for a plan build, edit, fix, or 'keep going' turn."
+        ),
+        "runnable": g.compile(),
+    }
+
+
 def spec_tester_prompt() -> str:
     """The orchestrator prompt for spec-tester mode: no check author before the build; the verifier's run
     builds a clean test environment and a spec-only tester writes checks for requirements without them."""
@@ -241,6 +285,7 @@ async def build_orchestrator(
     escalation=None,
     builder_boost=None,
     parts: dict | None = None,
+    pipeline_fn: Callable[[str], Awaitable[str]] | None = None,
 ):
     project.ensure_memory()
     model, mw = role_stack(
@@ -314,16 +359,22 @@ async def build_orchestrator(
         *service_tools(supervisor),
         *ledger_tools(ledger, "orchestrator", allow=("view",)),
     ]
-    subagents = ([builder_bundle.spec, verifier_bundle.verify_spec] if settings.check_mode == "spec_tester"
-                 else [builder_bundle.spec, verifier_bundle.author_spec, verifier_bundle.verify_spec])
+    hybrid = pipeline_fn is not None and settings.check_mode == "spec_tester"
+    if hybrid:
+        subagents = [_build_pipeline_subagent(pipeline_fn)]
+        prompt_tpl = HYBRID_ORCHESTRATOR_PROMPT
+    else:
+        subagents = ([builder_bundle.spec, verifier_bundle.verify_spec] if settings.check_mode == "spec_tester"
+                     else [builder_bundle.spec, verifier_bundle.author_spec, verifier_bundle.verify_spec])
+        prompt_tpl = spec_tester_prompt() if settings.check_mode == "spec_tester" else ORCHESTRATOR_PROMPT
     # The orchestrator loops too (F61: 100+ identical `glob` calls to the 500-step recursion limit, turn lost).
     orch_loop = LoopGuard(workspace_hash=lambda: f"{git_workspace_hash(project.app)}:{ledger.version}",
                           exempt={"services_status", "services_logs", "service_logs", "preview_url", "ledger_view", "write_todos"})
     orch_mw: list[AgentMiddleware] = [OnlyOurSubagents({sa["name"] for sa in subagents}), orch_loop,
                                       steering, *([] if settings.off("ledger_injection") else [ledger_inj])]
-    if settings.check_mode == "spec_tester" and isinstance(verifier_bundle.runner, VerificationRunner):
+    if not hybrid and settings.check_mode == "spec_tester" and isinstance(verifier_bundle.runner, VerificationRunner):
         orch_mw.append(BuildFirst(project))   # stand-in runners in unit tests never build anything
-    if done_gate_enabled:
+    if done_gate_enabled and not hybrid:
         orch_mw.append(verifier_bundle.done_gate)
     if escalation is not None:
         orch_mw.append(escalation)
@@ -333,7 +384,7 @@ async def build_orchestrator(
     return create_deep_agent(
         model=model,
         tools=tools,
-        system_prompt=(spec_tester_prompt() if settings.check_mode == "spec_tester" else ORCHESTRATOR_PROMPT).format(profile=profile_line),
+        system_prompt=prompt_tpl.format(profile=profile_line),
         middleware=orch_mw,
         backend=backend,
         permissions=ORCHESTRATOR_PERMISSIONS,

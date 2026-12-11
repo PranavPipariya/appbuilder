@@ -129,6 +129,8 @@ class Session:
         self.run_started: float | None = None
         self.agent = None
         self.parts: dict = {}          # builder spec + verifier runnable for the harness-run loop
+        self._active_turn: tuple[int, bool, str] | None = None
+        self._pipeline_ran_this_turn: bool = False
         self.checkpointer = None
         self._builder_graph = None
         self.done_gate: DoneGate | None = None
@@ -310,6 +312,7 @@ class Session:
                     escalation=self.escalation,
                     builder_boost=self.builder_boost,
                     parts=self.parts,
+                    pipeline_fn=self._run_pipeline_subagent,
                 )
                 self.checkpointer = cp
                 ok = self.supervisor.last_boot is not None and self.supervisor.last_boot.ok
@@ -582,6 +585,8 @@ class Session:
 
     async def _credit_ok(self) -> bool:
         """Stop before a turn on a spent key; warn when it's low (F103)."""
+        if all(ms.model.startswith("codex/") for ms in self.settings.models.values()):
+            return True
         from .models import credit_left
         left = await asyncio.to_thread(credit_left)
         if left is None:
@@ -652,6 +657,8 @@ class Session:
                     f"  [bold {ACCENT}]◆ watch it come together[/]  [bold #5c9cf5]http://localhost:{self.project.meta['port']}[/]"
                     "  [dim]updates live as it's built; I'll tell you when it's checked[/]"))
         nudges = 0
+        self._active_turn = (turn, plan_build, text)
+        self._pipeline_ran_this_turn = False
         try:
             if self._pipeline_ready():
                 await self._pipeline(text, turn, plan_build=plan_build)
@@ -673,6 +680,10 @@ class Session:
                         nudges += 1
                         payload = self._recover("it got stuck repeating itself")
                         continue
+                    # Safety belt: if the hybrid orchestrator ever returned without invoking app_pipeline on a
+                    # build/edit turn, run the deterministic pipeline directly so no turn is silently skipped.
+                    if self._pipeline_ready() and not self._pipeline_ran_this_turn:
+                        await self._pipeline(text, turn, plan_build=plan_build)
                     completed = True
                     break
                 payload = await self._handle_interrupts(state.interrupts)
@@ -761,10 +772,39 @@ class Session:
         return self._builder_graph
 
     async def _run_builder(self, brief: str, thread: str) -> str:
+        self.live.who, self.live.activity = "Builder", "is writing the app"
+        self.tracer.write({"type": "pipeline_step", "role": "harness", "step": "build", "thread": thread,
+                           "backend": self.settings.builder_backend})
+        if self.settings.builder_backend == "codex":
+            from .codex_builder import run_codex_builder
+            if self.steering.pending:
+                notes = []
+                while self.steering.pending:
+                    msg = self.steering.pending.popleft()
+                    self.steering.applied.append(msg)
+                    notes.append(msg)
+                brief = f"{brief}\n\n## User Steering (apply these as well)\n" + "\n".join(f"- {n}" for n in notes)
+                self.console.print(Text.from_markup(f"  [{ACCENT}]↳ your message reached the builder[/]"))
+            def on_ev(kind: str, text: str) -> None:
+                if kind == "files":
+                    self.console.print(Text.from_markup(f"  [dim]← edited  {E(text)}[/]"))
+                elif kind == "message":
+                    first = " ".join(text.splitlines()).strip()[:110]
+                    if first:
+                        self.console.print(Text.from_markup(f"  [dim]· {E(first)}[/]"))
+                elif kind == "cmd":
+                    low = text.lower()
+                    label = ("generating a database migration" if "db:generate" in low else
+                             "migrating the database" if "db:migrate" in low else
+                             "type-checking" if "typecheck" in low else
+                             "linting" if "pnpm lint" in low else
+                             "building production bundle" if "pnpm build" in low else None)
+                    if label:
+                        self.console.print(Text.from_markup(f"  [#98c379]✓[/] [dim]{label}[/]"))
+            return await run_codex_builder(self.project, self.ledger, brief,
+                                           settings=self.settings, tracer=self.tracer, on_event=on_ev)
         cfg = {"configurable": {"thread_id": thread}, "recursion_limit": 1000}
         graph, payload = self._builder(), {"messages": [HumanMessage(content=brief)]}
-        self.live.who, self.live.activity = "Builder", "is writing the app"
-        self.tracer.write({"type": "pipeline_step", "role": "harness", "step": "build", "thread": thread})
         while True:
             try:
                 async for update in graph.astream(payload, cfg, stream_mode="updates"):
@@ -792,9 +832,18 @@ class Session:
         msgs = out.get("messages", [])
         return str(msgs[-1].content) if msgs else ""
 
-    async def _pipeline(self, text: str, turn: int, *, plan_build: bool) -> None:
+    async def _run_pipeline_subagent(self, description: str) -> str:
+        """Invoked by the hybrid orchestrator via `task(subagent_type='app_pipeline', ...)`."""
+        if self._pipeline_ran_this_turn:
+            return "The build pipeline already completed for this turn. Reply with a one-sentence summary and do not call any more tools."
+        turn, plan_build, text = self._active_turn or (max(int(self.project.meta.get("turn", 0)), self.ledger.turn), False, description)
+        self._pipeline_ran_this_turn = True
+        return await self._pipeline(text, turn, plan_build=plan_build, via_orchestrator=True)
+
+    async def _pipeline(self, text: str, turn: int, *, plan_build: bool, via_orchestrator: bool = False) -> str:
         if self.settings.build_mode == "classic":
-            return await self._pipeline_classic(text, turn, plan_build=plan_build)
+            await self._pipeline_classic(text, turn, plan_build=plan_build)
+            return "Classic build pipeline finished."
         from types import SimpleNamespace
         from .ledger import core_ids
         from .loop import CheckRun, Final, make_slices, run_loop
@@ -935,7 +984,10 @@ class Session:
             self.console.print(Text.from_markup(
                 "  [#f5a742]◐[/] " + E(" · ".join(bits) or "not everything passed") +
                 "\n  [dim]type 'keep going' to fix these · /deploy works anyway (it lists what isn't tested)[/]"))
-        await self._note_to_coordinator(text, f"Build finished: {'all checks pass' if out.ok else 'some items open'}; slices {out.slices}.")
+        summary = f"Build finished: {'all checks pass' if out.ok else 'some items open'}; slices {out.slices}."
+        if not via_orchestrator:
+            await self._note_to_coordinator(text, summary)
+        return summary
 
     def _failing_core(self, rid: str) -> bool:
         v = self.latest_verdict
@@ -1159,6 +1211,8 @@ class Session:
             if isinstance(m, HumanMessage) and "SteeringQueue" in node:
                 self.console.print(Text.from_markup(f"  [{ACCENT}]↳ your message reached the {E(sub_name or 'coordinator')}[/]"))
             elif isinstance(m, AIMessage) and not sub_name and not m.tool_calls:
+                if self._pipeline_ran_this_turn:
+                    return   # finish card already summarizes the pipeline outcome cleanly
                 text = m.content if isinstance(m.content, str) else "".join(b.get("text", "") for b in m.content if isinstance(b, dict))
                 if text.strip():
                     self.story.flush()

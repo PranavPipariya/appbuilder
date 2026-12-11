@@ -92,7 +92,9 @@ def slice_brief(i: int, n: int, sl: Slice, titles: str, first: bool) -> str:
                 "First, set up what the whole plan needs (database tables for every slice, layout, navigation, the "
                 "chosen design direction), then " + head[0].lower() + head[1:])
     else:
-        head += " If an earlier slice already implemented this cleanly and nothing needs changing, confirm briefly and stop without rebuilding."
+        head += (" Inspect the existing files in /app (schema, layout, routes) before editing so you build "
+                 "cleanly on what earlier slices already created. If an earlier slice already implemented "
+                 "this cleanly and nothing needs changing, confirm briefly and stop without rebuilding.")
     return (head + " Follow the other approved requirements (details like empty states, validation and layout) "
             "as you go; they aren't checked separately. Do NOT run `pnpm build` during a slice (the final check "
             "runs the clean production build); just keep typecheck clean and confirm the dev server works. "
@@ -116,9 +118,10 @@ async def run_loop(deps: Deps, slices: list[Slice], *, thread: str, edit_brief: 
             out.stopped = "provider"
             return out
     for i, sl in enumerate(slices):
+        slice_thread = f"{thread}-s{i + 1}"
         deps.say(f"◆ {'Testing' if check_only else 'Step'} {i + 1} of {len(slices)} · {sl.name}")
         if not check_only:     # "keep going" on a built app: test what isn't tested yet, fix only what fails (F104)
-            await deps.build(slice_brief(i, len(slices), sl, deps.titles(sl.ids), first=i == 0), thread)
+            await deps.build(slice_brief(i, len(slices), sl, deps.titles(sl.ids), first=i == 0), slice_thread)
             if deps.refused():
                 out.stopped = "provider"
                 return out
@@ -134,7 +137,7 @@ async def run_loop(deps: Deps, slices: list[Slice], *, thread: str, edit_brief: 
                 if not run.failed:
                     break
             tries += 1
-            await deps.build(fix_brief(run.failed, f"slice {i + 1} ({sl.name})"), thread)
+            await deps.build(fix_brief(run.failed, f"slice {i + 1} ({sl.name})"), slice_thread)
             if deps.refused():
                 out.stopped = "provider"
                 return out
@@ -164,7 +167,7 @@ async def run_loop(deps: Deps, slices: list[Slice], *, thread: str, edit_brief: 
                 )
             if real:
                 parts.append(fix_brief(real, "the finished app"))
-            await deps.build("\n\n".join(parts), thread)
+            await deps.build("\n\n".join(parts), f"{thread}-final")
             if deps.refused():
                 out.stopped = "provider"
                 out.final = fin

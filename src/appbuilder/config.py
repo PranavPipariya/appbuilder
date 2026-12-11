@@ -86,6 +86,8 @@ class Settings(BaseModel):
     # "slices": build as you go, each slice checked on the dev server, light final pass (F95).
     # "classic": build everything, then the full verification loop (the pre-redesign behaviour).
     build_mode: Literal["slices", "classic"] = "slices"
+    builder_backend: Literal["deepagents", "codex"] = "deepagents"
+    codex_model: str = "gpt-6.2-sol"
     test_env: bool = True
     llm_verifier: bool = False  # True: the verdict comes from an LLM reading the report (old path); default: from the report  # verify a production build on a fresh database, not the dev server
     explore_after_build: bool = False  # off by default since F95 (time and cost); /explore runs it. Was: light exploring pass + advisory judge after a verified plan build
@@ -108,6 +110,10 @@ class Settings(BaseModel):
             flash = ModelSettings(model="deepseek/deepseek-v4-flash", fallback="deepseek/deepseek-v4.1-flash", max_tokens=16000)
             s.models = {r: flash for r in _default_models()}
             s.builder_boost_model, s.budget_cap_usd, s.explore_after_build = None, 1.0, False
+        if os.environ.get("APPBUILDER_BUILDER_BACKEND") in ("deepagents", "codex"):
+            s.builder_backend = os.environ["APPBUILDER_BUILDER_BACKEND"]  # type: ignore[assignment]
+        if os.environ.get("APPBUILDER_CODEX_MODEL"):
+            s.codex_model = os.environ["APPBUILDER_CODEX_MODEL"]
         return s
 
     def save(self) -> None:

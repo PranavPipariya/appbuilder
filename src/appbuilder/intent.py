@@ -162,7 +162,11 @@ Produce an IntentDraft:
 - `extras`: 0-4 genuinely useful optional features (never built unless the user picks them).
 - `design_directions`: 2-3 distinct named directions with palette and type hints.
 - `reference`: if the user names another product, expand it into core vs stretch features.
-- `required_keys`: third-party API keys a feature would need (never invent keys).
+- `required_keys`: external third-party API keys a core feature would truly need (e.g. Stripe,
+  OpenAI, Google OAuth, Twilio). NEVER list keys for features the built-in harness kits already
+  provide locally with zero external keys: file/image uploads (built-in S3), transactional email
+  (built-in SMTP/Mailpit), realtime updates (built-in SSE/Postgres), background jobs, or
+  email/password auth. NEVER list keys for optional `extras`. Never invent key values.
 - `contract`: the UI contract the checks will be written against: every route (with whether
   it requires sign-in), the key interactive elements per route (kebab-case data-testid, ARIA
   role, accessible name), and 2 seed users (owner + other user) with test passwords.

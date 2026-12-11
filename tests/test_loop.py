@@ -152,3 +152,56 @@ def test_keep_going_regex_matches_continuation_not_edits():
         assert KEEP_GOING_RE.fullmatch(ok), ok
     for no in ("add tags to items", "make the header blue", "keep going and add dark mode"):
         assert not KEEP_GOING_RE.fullmatch(no), no
+
+
+def test_hybrid_orchestrator_delegates_to_app_pipeline_subagent(tmp_path):
+    """Hybrid mode: create_deep_agent orchestrator delegates builds/edits to deterministic app_pipeline."""
+    from langchain_core.messages import HumanMessage, ToolMessage
+    from langgraph.checkpoint.memory import InMemorySaver
+    from appbuilder.config import Profile, Settings
+    from appbuilder.ledger import Ledger
+    from appbuilder.orchestrator import SteeringQueue, build_orchestrator
+    from appbuilder.stack import Stack
+    from appbuilder.supervise import Supervisor
+    from appbuilder.trace import BudgetGuard, Tracer
+    from appbuilder.workspace import Project
+    from fake import ScriptedModel, ai, call
+
+    p = Project.create("hybrid", root=tmp_path)
+    ledger = Ledger(p.harness / "intent")
+    tracer = Tracer(p.harness)
+    tracer.new_run()
+    settings = Settings()
+    stack = Stack(p)
+    sup = Supervisor(stack, tracer)
+    called: list[str] = []
+
+    async def fake_pipeline(desc: str) -> str:
+        called.append(desc)
+        return "Build finished: all checks pass; slices [('Core', 'ok')]."
+
+    orch_m = ScriptedModel(
+        label="orchestrator",
+        script=[
+            ai("", call("task", subagent_type="general-purpose", description="sneak"),
+               call("task", subagent_type="app_pipeline", description="Build the approved plan")),
+            ai("Done: all checks pass."),
+        ],
+    )
+    dummy = ScriptedModel(label="unused", script=[ai("unused")])
+
+    async def go():
+        agent = await build_orchestrator(
+            p, stack, sup, ledger, settings, tracer, SteeringQueue(), BudgetGuard(tracer, lambda: 8.0),
+            Profile(kind="product"), InMemorySaver(),
+            orchestrator_model=orch_m, builder_model=dummy, verifier_model=dummy,
+            post_edit_enabled=False, pipeline_fn=fake_pipeline,
+        )
+        return await agent.ainvoke({"messages": [HumanMessage(content="Build the approved plan")]},
+                                   {"configurable": {"thread_id": "t1"}})
+
+    asyncio.run(go())
+    assert called == ["Build the approved plan"]
+    tool_replies = [m.content for m in orch_m.seen[-1] if isinstance(m, ToolMessage)]
+    assert any("Refused: `general-purpose`" in r for r in tool_replies)
+    assert any("all checks pass" in r for r in tool_replies)
